@@ -25,7 +25,7 @@ $archive = Join-Path $destinationRoot 'research-progress-recorder-0.2.16-Windows
 $allowed = @('.exe','.config','.ico','.manifest','.md','.txt','.ps1','.cs','.command')
 $bad = @(Get-ChildItem -LiteralPath $bundleRoot -Recurse -File -Force | Where-Object {
     ($_.Name -ne '.srprec-install' -and $_.Extension -notin $allowed) -or $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
-    $_.Name -match '^(research_log|workspace|sync_config|news|help_local|activity_log|lang|startup_error|data_version)\.'
+    $_.Name -match '^(research_log|workspace|sync_config|news|activity_log)\.json(\.bak)?$|^(help_local\.md|lang\.txt|startup_error\.txt|data_version\.txt)(\.bak)?$'
 })
 if ($bad.Count) { throw 'Unexpected content in the public package; no ZIP was created.' }
 # Explicit relative entry names preserve the single SRCRec root, the marker, and Unicode filenames.
