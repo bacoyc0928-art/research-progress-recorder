@@ -1,4 +1,4 @@
-# SRPRecorder2027 · 0.2.15
+# SRPRecorder2027 · 0.2.16
 
 **公开测试版 / Public Test**
 
@@ -6,10 +6,9 @@
 
 | 平台 / Platform | 文件 / File | 要求 / Requirement |
 |---|---|---|
-| Windows 64 位 | [research-progress-recorder-0.2.15-Windows.zip](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.15/research-progress-recorder-0.2.15-Windows.zip) | Windows 10/11 + .NET Framework 4.8 |
-| Apple Silicon | [research-progress-recorder-0.2.15-macOS-arm64.dmg](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.15/research-progress-recorder-0.2.15-macOS-arm64.dmg) | macOS 14 及以上 |
-| Intel Mac | [research-progress-recorder-0.2.15-macOS-x64.dmg](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.15/research-progress-recorder-0.2.15-macOS-x64.dmg) | macOS 15 及以上 |
-| 校验 / Checksums | [SHA256SUMS.txt](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.15/SHA256SUMS.txt) | — |
+| Windows 64 位 | [research-progress-recorder-0.2.16-Windows.zip](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.16/research-progress-recorder-0.2.16-Windows.zip) | Windows 10/11 + .NET Framework 4.8 |
+| Apple Silicon | [research-progress-recorder-0.2.16-macOS-arm64.dmg](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.16/research-progress-recorder-0.2.16-macOS-arm64.dmg) | Apple 芯片，macOS 15 及以上（未公证 / not notarized） |
+| 校验 / Checksums | [SHA256SUMS.txt](https://github.com/bacoyc0928-art/research-progress-recorder/releases/download/v0.2.16/SHA256SUMS.txt) | — |
 
 发布页 / Releases: https://github.com/bacoyc0928-art/research-progress-recorder/releases/latest
 
