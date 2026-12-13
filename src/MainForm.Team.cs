@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -28,7 +28,7 @@ namespace SRLogbook
             top.BackColor = Color.White;
 
             Label h = new Label();
-            h.Text = "成员资料";
+            h.Text = "团队目录 / Team directory";
             h.Font = Theme.FB(13f);
             h.ForeColor = Theme.Navy;
             h.BackColor = Color.White;
@@ -55,8 +55,12 @@ namespace SRLogbook
             topRight.Padding = new Padding(0, Ui.S(6), Ui.S(10), 0);
             Button b = TeamBtn("刷新");
             b.Click += delegate { RefreshTeamPage(); };
+            teamRefreshButton = b;
+            DisabledLook(b);
             Button bMerge = TeamBtn("下载并合并团队参考资料");
             bMerge.Click += delegate { MergeTeamRefs(); };
+            teamMergeButton = bMerge;
+            DisabledLook(bMerge);
             topRight.Controls.Add(b);
             topRight.Controls.Add(bMerge);
             top.Controls.Add(topRight);
@@ -122,6 +126,7 @@ namespace SRLogbook
             ppRight.Padding = new Padding(0, Ui.S(6), Ui.S(10), 0);
             Button bOpenP = TeamBtn("打开 Reference");
             bOpenP.Click += delegate { OpenPersonalFolder(); };
+            bOpenP.Text = "打开参考文件夹 / Open references";
             ppRight.Controls.Add(bOpenP);
             pp.Controls.Add(ppRight);
 
@@ -131,34 +136,95 @@ namespace SRLogbook
             teamFlow.WrapContents = false;
             teamFlow.AutoScroll = true;
             teamFlow.BackColor = Color.White;
-            teamFlow.Padding = new Padding(0, 8, 0, 0);
+            teamFlow.Padding = Padding.Empty;
             teamFlow.SizeChanged += delegate
             {
-                foreach (Control card in teamFlow.Controls) card.Width = Math.Max(Ui.S(300), teamFlow.ClientSize.Width - Ui.S(30));
+                foreach (Control card in teamFlow.Controls) card.Width = FeedWidth(teamFlow);
             };
 
+            // A signed-out workspace is still useful: keep both local destinations one click away.
+            Panel welcome = new Panel { Dock = DockStyle.Fill, BackColor = Color.White };
+            Label welcomeTitle = new Label { Text = "本机工作区 / Local workspace", Font = Theme.FB(13f), ForeColor = Theme.Navy };
+            Label welcomeNote = new Label { Text = "无需登录即可整理研究记录，查看已下载的参考资料。 / Work on local documents and browse downloaded references without signing in.", Font = Theme.F(9.2f), ForeColor = Theme.TextMuted };
+            Button local = TeamBtn("打开本地记录 / Local records"), library = TeamBtn("浏览参考资料 / Browse references");
+            local.Click += delegate { SetPage(3); };
+            library.Click += delegate { SetPage(2); };
+            SetPrimary(local);
+            welcome.Controls.AddRange(new Control[] { welcomeTitle, welcomeNote, local, library });
+            DrawRule(top); DrawRule(pp);
+            welcome.Dock = teamFlow.Dock = pp.Dock = top.Dock = DockStyle.None;
+            page.Controls.Add(welcome);
             page.Controls.Add(teamFlow);
             page.Controls.Add(pp);
             page.Controls.Add(top);
-            Action layoutTeam = delegate
+            bool sizing = false;
+            layoutTeamPanel = delegate
             {
-                int tw = Math.Max(Ui.S(360), top.ClientSize.Width);
-                topRight.Left = Math.Max(Ui.S(2), tw - topRight.Width - Ui.S(8));
-                h.Width = Math.Max(Ui.S(100), topRight.Left - Ui.S(14));
-                sub.Width = Math.Max(Ui.S(240), tw - Ui.S(14));
-                lblGithubState.Width = Math.Max(Ui.S(240), tw - Ui.S(14));
-                teamStatus.Width = Math.Max(Ui.S(240), tw - Ui.S(14));
-                int pw = Math.Max(Ui.S(360), pp.ClientSize.Width);
-                ppRight.Left = Math.Max(Ui.S(2), pw - ppRight.Width - Ui.S(8));
-                // 状态链接紧跟“我的参考资料”标题，不再固定在 x=240 处与标题隔开一大段。
-                ph.Width = Math.Min(Ui.S(230), TextRenderer.MeasureText(ph.Text, ph.Font).Width + Ui.S(6));
-                lblPersonal.Left = ph.Right + Ui.S(8);
-                lblPersonal.Width = Math.Max(Ui.S(80), ppRight.Left - lblPersonal.Left - Ui.S(12));
-                lblPersonalPath.Width = Math.Max(Ui.S(180), pw - Ui.S(20));
+                if (sizing || !uiReady) return;
+                sizing = true;
+                try
+                {
+                    bool signedIn = !string.IsNullOrEmpty(sessionLogin);
+                    int width = page.ClientSize.Width;
+                    bool small = width < Dip(640) || page.ClientSize.Height < Dip(480);
+                    int pad = Dip(small ? 12 : 20), gap = Dip(8);
+                    int available = Math.Max(1, width - 2 * pad);
+                    top.SetBounds(pad, 0, available, top.Height);
+                    pp.SetBounds(pad, 0, available, pp.Height);
+                    topRight.Anchor = ppRight.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+                    topRight.Padding = ppRight.Padding = Padding.Empty;
+                    int row = Dip(33), inset = Dip(small ? 10 : 16);
+                    int bWidth = MinimumButton(b, 70), mergeWidth = MinimumButton(bMerge, 112);
+                    int toolWidth = Math.Min(available, bWidth + mergeWidth + gap);
+                    b.Margin = new Padding(gap, 0, 0, 0);
+                    bMerge.Margin = bOpenP.Margin = Padding.Empty;
+                    Place(b, 0, 0, bWidth, row);
+                    Place(bMerge, 0, 0, toolWidth - bWidth - gap, row);
+                    bool stack = available - toolWidth < Dip(145);
+                    int toolTop = inset + (stack ? Dip(34) : 0);
+                    topRight.SetBounds(available - toolWidth, toolTop, toolWidth, row);
+                    FitLabel(h, 0, inset, stack ? available : topRight.Left - gap, row);
+                    int y = topRight.Bottom + Dip(6);
+                    // Use a full line for paths; don't run an account name under a toolbar.
+                    FitLabel(sub, 0, y, available, WrappedHeight(sub, available, 20));
+                    y = sub.Bottom + Dip(2);
+                    int stateW = Math.Min(available / 2, TextRenderer.MeasureText(lblGithubState.Text, lblGithubState.Font).Width + Dip(10));
+                    FitLabel(lblGithubState, 0, y, stateW, Dip(24));
+                    FitLabel(teamStatus, stateW + gap, y, available - stateW - gap, Dip(24));
+                    top.Height = teamStatus.Bottom + Dip(10);
+                    int ppWidth = Math.Min(available / 2, MinimumButton(bOpenP, 126));
+                    Place(bOpenP, 0, 0, ppWidth, row);
+                    ppRight.SetBounds(available - ppWidth, inset, ppWidth, row);
+                    int titleW = Math.Min(ppRight.Left - gap, TextRenderer.MeasureText(ph.Text, ph.Font).Width + Dip(8));
+                    FitLabel(ph, 0, inset, titleW, row);
+                    lblPersonal.Visible = signedIn && ppRight.Left - titleW > Dip(84);
+                    if (signedIn) FitLabel(lblPersonal, titleW + gap, inset, ppRight.Left - titleW - 2 * gap, row);
+                    FitLabel(lblPersonalPath, 0, ppRight.Bottom + Dip(4), available, Dip(24));
+                    pp.Height = lblPersonalPath.Bottom + Dip(10);
+                    pp.Top = top.Bottom;
+                    teamFlow.SetBounds(pad, pp.Bottom + Dip(10), available, Math.Max(1, page.ClientSize.Height - pp.Bottom - Dip(18)));
+                    welcome.Bounds = teamFlow.Bounds;
+                    teamFlow.Visible = signedIn;
+                    welcome.Visible = !signedIn;
+                    teamFlow.Padding = Padding.Empty;
+                    int cWidth = Math.Max(1, welcome.ClientSize.Width);
+                    int noteHeight = WrappedHeight(welcomeNote, cWidth, 24);
+                    int start = Math.Max(Dip(4), (welcome.ClientSize.Height - noteHeight - Dip(96)) / 2);
+                    FitLabel(welcomeTitle, 0, start, cWidth, Dip(32));
+                    FitLabel(welcomeNote, 0, welcomeTitle.Bottom + Dip(4), cWidth, noteHeight);
+                    welcomeTitle.TextAlign = welcomeNote.TextAlign = ContentAlignment.MiddleCenter;
+                    int actionW = Math.Min((cWidth - gap) / 2, Math.Max(MinimumButton(library, 136), MinimumButton(local, 136)));
+                    int actionX = (cWidth - actionW * 2 - gap) / 2;
+                    int actionY = welcomeNote.Bottom + Dip(14);
+                    Place(local, actionX, actionY, actionW, Dip(34));
+                    Place(library, local.Right + gap, actionY, actionW, Dip(34));
+                    welcome.AutoScroll = true;
+                }
+                finally { sizing = false; }
             };
-            top.Resize += delegate { layoutTeam(); };
-            pp.Resize += delegate { layoutTeam(); };
-            layoutTeam();
+            page.Resize += delegate { layoutTeamPanel(); };
+            page.VisibleChanged += delegate { if (page.Visible) layoutTeamPanel(); };
+            lblGithubState.TextChanged += delegate { layoutTeamPanel(); };
             return page;
         }
 
@@ -208,7 +274,7 @@ namespace SRLogbook
         private void UpdatePersonalLabels()
         {
             if (lblPersonalPath == null) return;
-            lblPersonalPath.Text = "PersonalWorkspaceSRRec\\Reference：" + personalFolder;
+            lblPersonalPath.Text = personalFolder;
             lblPersonalPath.ForeColor = Theme.TextMuted;
         }
 
@@ -228,22 +294,22 @@ namespace SRLogbook
         private async void RefreshTeamPage()
         {
             if (teamFlow == null) return;
-            if (teamLoading) return;
+            if (teamLoading || updateBusy) return;
             SyncConfig cfg = GitHubSync.LoadConfig(appDir);
             string token = sessionToken;
             if (string.IsNullOrEmpty(token))
             {
-                teamFlow.SuspendLayout(); teamFlow.Controls.Clear(); teamFlow.ResumeLayout();
-                lblPersonal.Text = "（未登录）";
-                teamStatus.Text = "请先在左下角登录 GitHub 账号。";
+                teamFlow.SuspendLayout(); DisposeCards(teamFlow); teamFlow.ResumeLayout();
+                lblPersonal.Text = Lang.T("打开 Reference 文件夹 / Open Reference");
+                teamStatus.Text = Program.LocalOnly ? Lang.T("本机模式 / Local mode") : Lang.T("请先在左下角登录 GitHub 账号。");
                 return;
             }
             teamStatus.Text = "正在读取团队成员…";
-            teamLoading = true;
+            teamLoading = true; UpdateActionGates();
             Cursor = Cursors.WaitCursor;
             try
             {
-                string login = await Task.Run(() => GitHubSync.GetUserLogin(token));
+                string login = sessionLogin;
                 lblPersonal.Text = login;
                 personalFolder = LoadPersonalFolder();
                 UpdatePersonalLabels();
@@ -257,11 +323,12 @@ namespace SRLogbook
                 List<string> invites = new List<string>();
                 try { invites = await Task.Run(() => GitHubSync.ListPendingInvitations(cfg.owner, cfg.repo, cfg.branch, token)); }
                 catch { invites = new List<string>(); }
+                if (!IsCurrentSession(token)) return;
                 // 活动日志已取消（用户 2026-11-05 要求）：成员状态只根据是否上传、是否已加入、是否待接受邀请判断。
                 Dictionary<string, DateTime> last = new Dictionary<string, DateTime>(StringComparer.OrdinalIgnoreCase);
                 HashSet<string> logged = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 teamFlow.SuspendLayout();
-                teamFlow.Controls.Clear();
+                DisposeCards(teamFlow);
                 AddTeamCard(login + "（我）", Lang.En ? "Connected to GitHub" : "已连接 GitHub 账号", true, true);
                 foreach (string m in members)
                 {
@@ -290,9 +357,9 @@ namespace SRLogbook
             }
             catch (Exception ex)
             {
-                teamStatus.Text = "读取失败：" + ex.Message;
+                if (IsCurrentSession(token)) teamStatus.Text = Lang.T("读取失败：") + ex.Message;
             }
-            finally { teamLoading = false; Cursor = Cursors.Default; Lang.Apply(this); }
+            finally { teamLoading = false; if (!IsDisposed) { UpdateActionGates(); Cursor = Cursors.Default; Lang.Apply(this); } }
         }
 
         private bool teamLoading;
@@ -322,7 +389,7 @@ namespace SRLogbook
                 list.FullRowSelect = true;
                 list.Columns.Add("文件", 320);
                 list.Columns.Add("目录", 300);
-                string[] files = Directory.GetFiles(dir, "*", SearchOption.AllDirectories);
+                var files = WorkingFiles.Files(dir, false);
                 foreach (string f in files)
                 {
                     string rel = f.Substring(dir.Length).TrimStart('\\');
@@ -335,65 +402,53 @@ namespace SRLogbook
                 {
                     if (list.SelectedItems.Count > 0) OpenPath(Convert.ToString(list.SelectedItems[0].Tag));
                 };
-                Panel bottom = new Panel();
-                bottom.Dock = DockStyle.Bottom;
-                bottom.Height = 48;
-                Button open = new Button();
-                open.Text = "打开文件";
-                open.FlatStyle = FlatStyle.Flat;
-                open.SetBounds(12, 10, 100, 30);
+                Button open = Dlg.Button("打开文件"), openDir = Dlg.Button("打开文件夹"), close = Dlg.Button("关闭");
                 open.Click += delegate
                 {
                     if (list.SelectedItems.Count > 0) OpenPath(Convert.ToString(list.SelectedItems[0].Tag));
                 };
-                Button openDir = new Button();
-                openDir.Text = "打开文件夹";
-                openDir.FlatStyle = FlatStyle.Flat;
-                openDir.SetBounds(122, 10, 110, 30);
                 openDir.Click += delegate { OpenPath(dir); };
-                Button close = new Button();
-                close.Text = "关闭";
-                close.FlatStyle = FlatStyle.Flat;
-                close.SetBounds(Math.Max(Ui.S(12), dialog.ClientSize.Width - Ui.S(94)), 10, 80, 30);
-                close.Anchor = AnchorStyles.Top | AnchorStyles.Right;
                 close.Click += delegate { dialog.Close(); };
-                bottom.Controls.Add(open);
-                bottom.Controls.Add(openDir);
-                bottom.Controls.Add(close);
+                open.Enabled = false;
+                list.SelectedIndexChanged += delegate { open.Enabled = list.SelectedItems.Count > 0; };
+                list.Resize += delegate
+                {
+                    int w = Math.Max(Dip(260), list.ClientSize.Width - Dip(12));
+                    list.Columns[0].Width = w / 2;
+                    list.Columns[1].Width = w - list.Columns[0].Width;
+                };
                 dialog.Controls.Add(list);
-                dialog.Controls.Add(bottom);
+                Dlg.BottomBar(dialog, close, openDir, open);
+                dialog.CancelButton = close;
                 Lang.Apply(dialog); dialog.ShowDialog(this);
             }
         }
 
         private async void ShowMemberResearch(string login)
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy || teamLoading) return;
             SyncConfig cfg = GitHubSync.LoadConfig(appDir);
             string token = sessionToken;
             if (string.IsNullOrEmpty(token)) { Msg.Show("请先在左下角登录 GitHub 账号。", "成员资料"); return; }
-            syncBusy = true; Cursor = Cursors.WaitCursor;
+            SetTransferBusy(true); Cursor = Cursors.WaitCursor;
             try
             {
-                string me = await Task.Run(() => GitHubSync.GetUserLogin(token));
+                string me = sessionLogin;
                 if (string.Equals(login, me, StringComparison.OrdinalIgnoreCase))
                 {
-                    // Your own uploads are already on this machine; re-downloading them only adds a long staging path.
-                    string personal = LoadPersonalFolder();
                     string refs = AppPaths.ReferenceDir(appDir);
-                    if (refs != null && Directory.Exists(refs) && Directory.GetFiles(refs, "*", SearchOption.AllDirectories).Length > 0)
-                    { ShowMemberFiles(login + "（我）", refs); return; }
-                    Msg.Show("这是你自己的账号。你上传的副本在个人文件夹的 references 子目录；团队区的文件请用“撤除我上传的参考资料”管理。 / These are your own files; use Remove My Uploaded References to manage the team area.", "成员资料");
-                    if (!string.IsNullOrEmpty(personal) && Directory.Exists(personal)) OpenPath(personal);
+                    if (WorkingFiles.Files(refs, false).Count > 0) ShowMemberFiles(login + "（我）", refs);
+                    else OpenPath(refs);
                     return;
                 }
                 string dir = FileTransfers.Child(TeamConRefRoot(me), login);
                 bool downloaded = await Task.Run(() => GitHubSync.DownloadMemberFiles(cfg.owner, cfg.repo, login, cfg.branch, token, dir));
                 if (!downloaded) { Msg.Show("该成员尚未上传文件；已有本地副本保留。", "成员资料"); return; }
+                RebuildRefs();
                 ShowMemberFiles(login, dir);
             }
             catch (Exception ex) { Msg.Show("打开成员内容失败：" + ex.Message, "成员资料"); }
-            finally { syncBusy = false; Cursor = Cursors.Default; }
+            finally { SetTransferBusy(false); Cursor = Cursors.Default; }
         }
 
         private Button TeamBtn(string text)
@@ -440,7 +495,8 @@ namespace SRLogbook
             d.BackColor = Color.White;
             d.SetBounds(Ui.S(18), Ui.S(34), Ui.S(500), Ui.S(18));
             card.Controls.Add(d);
-            Button view = new Button(); view.Text = "打开文件夹 / Open Folder";
+            Button view = TeamBtn("打开文件夹 / Open folder");
+            view.AutoSize = false;
             view.SetBounds(card.Width - Ui.S(210), Ui.S(16), Ui.S(190), Ui.S(32));
             string login = name.Replace("（我）", "");
             view.Click += delegate { ShowMemberResearch(login); };
@@ -451,25 +507,33 @@ namespace SRLogbook
                 n.Width = labelWidth; d.Width = labelWidth;
                 Button remove = TeamBtn("撤除参考资料 / Remove");
                 remove.AutoSize = false;
+                StyleDanger(remove);
                 remove.SetBounds(card.Width - Ui.S(210) - Ui.S(220), Ui.S(16), Ui.S(210), Ui.S(32));
                 remove.Click += delegate { RemoveMyUploadedRefs(); };
                 card.Controls.Add(remove);
             }
             Action layoutCard = delegate
             {
-                int buttonWidth = Ui.S(me ? 150 : 180), gap = Ui.S(8);
-                view.SetBounds(card.Width - buttonWidth - Ui.S(12), Ui.S(16), buttonWidth, Ui.S(32));
-                int boundary = view.Left;
+                int gap = Dip(8), pad = Dip(14);
+                int available = Math.Max(1, card.ClientSize.Width - 2 * pad);
+                int bw = Math.Min(Dip(128), (available - gap) / 2);
+                int actions = me ? bw * 2 + gap : bw;
+                bool compact = available - actions < Dip(148);
+                int rowTop = compact ? Dip(62) : Dip(17);
+                int newHeight = Dip(compact ? 108 : 68);
+                if (card.Height != newHeight) card.Height = newHeight;
+                Place(view, card.ClientSize.Width - pad - bw, rowTop, bw, Dip(33));
                 foreach (Control child in card.Controls)
                     if (child is Button && child != view)
-                    {
-                        child.SetBounds(view.Left - buttonWidth - gap, Ui.S(16), buttonWidth, Ui.S(32)); boundary = child.Left;
-                    }
-                n.Width = d.Width = Math.Max(Ui.S(60), boundary - n.Left - Ui.S(12));
-                n.AutoEllipsis = d.AutoEllipsis = true;
+                        Place((Button)child, view.Left - bw - gap, rowTop, bw, Dip(33));
+                int textW = compact ? available : available - actions - gap;
+                FitLabel(n, pad, Dip(9), textW, Dip(24));
+                FitLabel(d, pad, Dip(34), textW, Dip(22));
             };
             card.Resize += delegate { layoutCard(); };
-            card.Width = Math.Max(Ui.S(300), teamFlow.ClientSize.Width - Ui.S(30)); layoutCard();
+            card.Width = FeedWidth(teamFlow);
+            Lang.Apply(card);
+            layoutCard();
             teamFlow.Controls.Add(card);
         }
     }

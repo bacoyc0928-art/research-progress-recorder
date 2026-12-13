@@ -69,6 +69,30 @@ def upload_files(root):
             files.append(p)
     return files
 
+def candidate_files(root):
+    """Discover ordinary user files for a picker; never imply consent to upload them.
+
+    Opening a picker should still work if another file is too large or unportable.
+    Do not descend into links, editor backups, hidden files or app internals.
+    Explicit selections are revalidated separately before any network side effect.
+    """
+    root = no_links(root)
+    if not root.is_dir(): raise ValueError('Choose an available records folder first')
+    def usable(folder, name):
+        if (name.startswith(('.', '~$', '._')) or name.endswith('~')
+                or any(marker in name for marker in ('.tmp-', '.bak-', '.dl-'))):
+            return None
+        try: return child(folder, name)
+        except (ValueError, OSError): return None
+    for directory, dirs, names in os.walk(root, followlinks=False):
+        no_links(directory)
+        dirs[:] = sorted(x for x in dirs if usable(directory, x) is not None)
+        for name in sorted(names):
+            path = usable(directory, name)
+            try:
+                if path and path.is_file() and path.stat().st_size <= MAX_FILE: yield path
+            except OSError: continue
+
 def replace_download(destination, download):
     destination = no_links(destination)
     destination.parent.mkdir(parents=True, exist_ok=True)
@@ -196,7 +220,7 @@ class FileChannels:
             except urllib.error.HTTPError as error:
                 if error.code != 404: raise
                 sha = None
-            body = {'message': 'upload: SRPRecorder2027 0.2.15', 'branch': self.api.branch, 'content': base64.b64encode(content).decode()}
+            body = {'message': 'upload: SRPRecorder2027 0.2.16', 'branch': self.api.branch, 'content': base64.b64encode(content).decode()}
             if sha: body['sha'] = sha
             try: self.api.request('PUT', self.api.endpoint(path), body); return
             except urllib.error.HTTPError as error:
@@ -209,7 +233,7 @@ class FileChannels:
         for file in files:
             name = safe_name(file.name)
             if name.casefold() in names: raise ValueError('Selected files have duplicate names; rename them first')
-            if file.stat().st_size > MAX_FILE: raise ValueError('File exceeds 50 MiB: ' + file.name)
+            if not file.is_file() or file.stat().st_size > MAX_FILE: raise ValueError('Missing or oversized upload file: ' + file.name)
             names[name.casefold()] = name
         existing = {n.casefold() for n in self.public_names()}
         taken = sorted(names[k] for k in names if k in existing)
@@ -241,18 +265,14 @@ class FileChannels:
         rows = self.listing('team/' + login + '/references', True)
         return login, {row['name']: row['sha'] for row in rows if row.get('type') == 'file' and row.get('sha')}
     def remove_references(self, names, personal_folder=None):
+        # Unpublishing is remote-only. Keep both direct and legacy local copies,
+        # which may contain newer, unsynced work. Keep the old API for callers.
         login = self.identity(); names = [safe_name(n) for n in names]; count = 0
         for name in names:
             path = 'team/' + login + '/references/' + name
             data = self.api.request('GET', self.api.endpoint(path) + '?ref=' + urllib.parse.quote(self.api.branch, safe=''))
-            body = {'message': 'remove: SRPRecorder2027 0.2.15', 'branch': self.api.branch, 'sha': data['sha']}
+            body = {'message': 'remove: SRPRecorder2027 0.2.16', 'branch': self.api.branch, 'sha': data['sha']}
             self.api.request('DELETE', self.api.endpoint(path), body)
-            if personal_folder:
-                local = local_reference_copy(personal_folder, name)
-                try:
-                    if local.is_file(): local.unlink()
-                except OSError:
-                    pass
             count += 1
         manifest = 'team/' + login + '/references.json'
         for attempt in range(3):
@@ -281,15 +301,22 @@ class FileChannels:
             name = safe_name(file.name)
             if name.casefold() in names: raise ValueError('Selected files have duplicate names; rename them first')
             names.add(name.casefold())
-            if file.stat().st_size > MAX_FILE: raise ValueError('File exceeds 50 MiB: ' + str(file))
+            if not file.is_file() or file.stat().st_size > MAX_FILE: raise ValueError('Missing or oversized upload file: ' + str(file))
         if not files: return []
-        login = self.ensure_profile(); copies = no_links(personal_folder); copies.mkdir(parents=True, exist_ok=True)
+        copies = no_links(personal_folder); copies.mkdir(parents=True, exist_ok=True)
+        for file in files:
+            target = child(copies, file.name)
+            if target.exists() and not file.samefile(target):
+                raise ValueError('Reference folder already contains this name. Rename the selected file first: ' + file.name)
+        login = self.ensure_profile()
         selected = []
         for file in files:
             target = child(copies, file.name)
-            if file != target: shutil.copy2(file, target)
             remote = 'team/' + login + '/references/' + file.name
-            self.upload_bytes(remote, file.read_bytes())
+            data = file.read_bytes()
+            self.upload_bytes(remote, data)
+            if file != target and not target.exists():
+                with target.open('xb') as local: local.write(data)
             selected.append(dict(Title=file.name, Path=remote, RelPath=file.name, Kind='file', Personal=True))
         manifest = 'team/' + login + '/references.json'
         for attempt in range(3):

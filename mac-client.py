@@ -1,4 +1,4 @@
-"""SRPRecorder2027 0.2.15. Python stdlib; packaged as a macOS .app in CI."""
+"""SRPRecorder2027 0.2.16. Python stdlib; packaged as a macOS .app in CI."""
 from __future__ import annotations
 import base64
 import copy
@@ -25,148 +25,48 @@ import urllib.request
 import uuid
 import zipfile
 from xml.sax.saxutils import escape
-from file_channels import FileChannels, no_links, child, member_folder, upload_files, PUBLIC_DIR as PUBLIC_REMOTE_DIR, PublicNameTaken
+from file_channels import FileChannels, no_links, child, member_folder, candidate_files, upload_files, PUBLIC_DIR as PUBLIC_REMOTE_DIR, PublicNameTaken
 
-VERSION = '0.2.15'
+VERSION = '0.2.16'
 # Stable one-time data-cleanup marker introduced in 0.2.0. Do not bump this
 # when publishing an ordinary app release; doing so would erase existing data.
 DATA_VERSION = '0.2.0'
 APP_ID = 'ResearchProgressRecorder'
-DEFAULT_REPO = 'bacoyc0928-art/research-data'
+RELEASE_REPO = 'bacoyc0928-art/research-progress-recorder'
 
-HELP_TEXT = """SRPRecorder2027 使用说明 / User Guide
-适用版本 / Version 0.2.15 · 中文在前，English follows each section
+HELP_TEXT = """SRPRecorder2027  ·  本地记录与团队协作
+Local records and team collaboration
 
-本程序帮助课题组记录和交换研究资料。团队资料保存在私有 GitHub 仓库 bacoyc0928-art/research-data；程序本身从公开仓库 research-progress-recorder 下载，不需要登录。没有服务器，也没有实时同步：上传和下载都由你手动发起。
-The app helps the group record and exchange research files. Team data lives in the private GitHub repository bacoyc0928-art/research-data; the app is downloaded from the public repository research-progress-recorder without signing in. There is no server and no real-time sync: you start every upload and download yourself.
+本机工作 / Work locally
+无需登录。在「本地记录」选择专用文件夹，创建 Word 文档、输入名称片段筛选列表，或双击文件打开。更换文件夹不会移动旧文件。文档和上传候选都使用当前文件夹。若外置盘断开，请重新连接或选择其他目录。
+No sign-in is needed. Choose a dedicated folder in Local Records. Create Word documents, filter by name or double-click a file. Changing the folder does not move old files. Reconnect an unavailable drive or choose another folder.
 
+团队连接 / Connect a team
+在「团队仓库」填入管理员提供的 owner/name，确认目标后再登录。请使用获准访问该团队的账号和最小必要权限。不要把凭据写进文档或帖子。更换团队将结束当前会话，不会自动连接新仓库。
+Choose Team Repository and enter the owner/name supplied by your administrator. Confirm the destination before signing in. Use your own account with the minimum necessary access. Never paste credentials into documents or posts. Switching teams ends the session without automatically reconnecting.
 
-【1】第一次使用 / Getting started
+成员与帖子 / Members and Quick Post
+登录后，可以刷新成员列表并查看团队资料。发帖前核对内容；标记已阅后在历史记录中查看。只能删除自己发布的帖子。
+Sign in to refresh the roster or view team files. Review posts before publishing. Read posts move to History. You can only delete your own posts.
 
-1. 接受邀请：用你的 GitHub 账号接受 research-data 仓库的协作邀请。
-2. 创建令牌：GitHub → Settings → Developer settings → Personal access tokens → Tokens (classic)，勾选 repo，设置有效期。成员必须用 classic 令牌；fine-grained 令牌访问他人的私有仓库一律返回 404。
-3. 登录：Windows 在窗口左下角，macOS 在窗口底部。粘贴令牌，点「登录」。
-4. 可选「记住登录」：设置 6 位 PIN，令牌存入系统凭据库（Windows 凭据管理器 / macOS 钥匙串）。下次启动只输 PIN；连续 5 次输错会清除保存的令牌。
-5. 「退出」会在确认后直接关闭程序。
+文件传输 / File transfers
+在「进度同步」里手动选择文件。保存不等于上传；每个文件最大 50 MiB。公共资料对所有成员可见，上传后不能撤回或覆盖。撤除个人参考资料只影响团队区，保留本机原件。临时下载的其他成员文件会在退出时清理。
+Choose individual files on Progress Sync. Saving locally never uploads a file. Each file must be 50 MiB or smaller. Public uploads are visible to the whole team and cannot be withdrawn or overwritten. Removing your shared references keeps local originals. Temporary member downloads are cleared when you quit.
 
-1. Accept the invitation to the research-data repository with your GitHub account.
-2. Create a token: GitHub → Settings → Developer settings → Personal access tokens → Tokens (classic), tick repo and set an expiry. Members must use a classic token; fine-grained tokens always get 404 on another account's private repository.
-3. Sign in at the bottom-left (Windows) or bottom bar (macOS): paste the token and press Sign In.
-4. Optional "Remember": set a 6-digit PIN and the token is stored in the system credential store (Windows Credential Manager / macOS Keychain). Next time you only enter the PIN; five wrong PINs clear the saved token.
-5. "Sign Out" asks for confirmation and then closes the app.
-
-未登录时：同步、发帖、使用说明工具栏的按钮都是灰色的，参考资料页不能进入，程序不写任何配置。
-While signed out, sync, posting and Help toolbar buttons are greyed out, the References page is locked and the app writes no settings.
-
-
-【2】六个页面 / The six pages
-
-成员资料：列出所有成员及其状态（已上传资料 / 已加入 · 尚未上传 / 待接受邀请）。打开他人的文件夹会先下载其文件再列出（macOS 先选中成员，再点「打开成员文件」）；自己的卡片打开本机 Reference 文件夹。
-Quick Post：给团队发短消息。点卡片看全文；「已阅」后移入「历史记录」；自己的帖子在列表和历史记录中都可以删除，别人的帖子不能删。
-参考资料：左边竖排列出文件夹（团队默认资料库、公共资料、我的参考资料、他人内容），右边显示所选文件夹里的文件，可滚动；双击打开文件。只读。
-本地记录：选择本地记录文件夹；「新建文档」在 Mat_Local 中生成 Word 文档；下方列出 Mat_Local 中的文件。
-进度同步：所有上传、下载和撤除操作都在这里（见第 3 节）。
-使用说明：本页。登录后可编辑并上传给所有成员。
-
-Members: every member and their state (Uploaded files / Joined · no uploads yet / Invitation pending). Opening another member's folder downloads and then lists their files (on macOS, select the member and press Open Member Files); your own card opens your local Reference folder.
-Quick Post: short team messages. Click a card for the full text; "Mark Read" moves it to History; you can delete your own posts from the list or from History, never other people's.
-References: folders listed vertically on the left (team default library, public library, my references, others' files) and the files of the selected folder on the right, scrollable; double-click to open. Read-only.
-Local Records: choose your local records folder; "New Document" creates a Word file in Mat_Local; the list shows the files in Mat_Local.
-Progress Sync: every upload, download and removal (see section 3).
-Help: this page. When signed in you can edit it and upload it for everyone.
-
-页面名称旁的红点表示该页有新内容，进入页面后消失。界面可用 EN / 中文 按钮切换语言（Windows 在左上角，macOS 在右上角）。
-A red dot next to a page name means something new; it clears when you open the page. Use the EN / 中文 button to switch the interface language (top-left on Windows, top-right on macOS).
+说明与更新 / Help and updates
+团队说明草稿保存在本机。选择上传后才会与当前团队共享。请从公开发布页下载适合本机的版本；升级前备份重要文件。
+Help drafts remain local until uploaded to the selected team. Use the official releases page to download the build for your device. Back up important files before upgrading.
+https://github.com/bacoyc0928-art/research-progress-recorder/releases/latest"""
 
 
-【3】同步操作 / Sync actions（进度同步页 / Progress Sync page）
-
-每个操作都会先列出清单，只处理你勾选的项目。
-Each action first shows a checklist and processes only the items you tick.
-
-- 下载他人内容：把选中成员的文件下载到 Public_Temp\\<成员>\\。临时区在启动和退出时清空。
-- 下载默认资料库：把团队默认资料下载到 References\\Default\\，覆盖前保留旧副本。
-- 上传参考资料：默认列出 Reference 中的文件，也可添加其他文件；上传到团队区你自己的目录。
-- 上传本地记录：默认列出 Mat_Local 中的文件，保持原有的子文件夹结构。
-- 撤除我上传的参考资料：从团队区删除你自己上传的文件，同时删除本机 Reference 中的副本，其他人从此无法下载。只能撤除自己的。
-- 下载公共资料库：把公共资料下载到 References\\PublicLib\\，永久保存，不会在退出时清空；已下载的文件会跳过。
-- 上传至公共资料库：所有成员都能下载。上传后不可撤销，也不能覆盖；公共资料库已有同名文件时会拒绝上传，请先改名。
-
-- Download team files: selected members' files go to Public_Temp\\<member>\\, which is cleared on start and exit.
-- Download default library: team default files go to References\\Default\\; older copies are kept before overwriting.
-- Upload references: lists files in Reference by default (you can add others) and uploads them to your own team folder.
-- Upload local records: lists files in Mat_Local by default and keeps their sub-folder structure.
-- Remove my uploaded references: deletes your own uploads from the team area and the copy in your local Reference, so others can no longer download them. You can remove only your own.
-- Download public library: public files go to References\\PublicLib\\ and stay there permanently; files you already have are skipped.
-- Upload to public library: everyone can download the files. The upload cannot be undone or overwritten; a file whose name already exists is refused, so rename it first.
-
-需要记住的规则 / Rules to remember
-- 上传前先保存文件；本地保存不等于上传。
-- 两人上传同名文件时，后上传的会覆盖先上传的，程序不做合并。请按各自目录分工。
-- 单个文件不超过 50 MiB。
-- 上传只新增或覆盖，不会删除团队区里的旧文件。
-
-- Save before uploading; saving locally is not uploading.
-- If two people upload the same file name, the later upload wins; nothing is merged. Keep to your own folder.
-- Each file must be 50 MiB or smaller.
-- Uploads only add or overwrite; they never delete older files in the team area.
-
-
-【4】文件放在哪里 / Where files live
-
-Windows：程序所在的 SRCRec 文件夹
-macOS：~/Library/Application Support/ResearchProgressRecorder/SRCRec
-
-PersonalWorkspaceSRRec\\Mat_Local      你的工作资料，上传本地记录的默认来源 / your working files; default source for local-record uploads
-PersonalWorkspaceSRRec\\Reference      你的参考资料，上传参考资料的默认来源 / your references; default source for reference uploads
-PersonalWorkspaceSRRec\\Public_Temp    他人内容的临时区，启动和退出时清空 / temporary area for others' files, cleared on start and exit
-References\\Default                    团队默认资料库，只读 / team default library, read-only
-References\\PublicLib                  公共资料，下载后永久保存 / public library, kept permanently
-*.json                                程序配置，请勿手动修改 / app settings, do not edit by hand
-
-令牌不会写入这些文件。替换或升级程序不会删除上面的资料。
-The token is never written to these files. Replacing or upgrading the app keeps all of the above.
-
-
-【5】更新与升级 / Updates
-
-Windows：点左下角「检查更新」。程序下载新版并校验 SHA-256，退出后只替换程序文件，然后自动重启；上一版保留为 SRPRecorder2027.exe.previous。
-macOS：点窗口左下角「检查更新」。程序下载并校验 DMG 后打开它，请退出程序，把新的 app 拖进「应用程序」替换旧版。较早版本若检查更新立即失败，请用浏览器从发布页下载对应芯片的 DMG：Apple 芯片用 arm64，Intel 用 x64。
-发布页：https://github.com/bacoyc0928-art/research-progress-recorder/releases/latest
-
-Windows: press "Check updates" at the bottom-left. The app downloads the new version, verifies its SHA-256, replaces only program files after exit and restarts; the previous exe is kept as SRPRecorder2027.exe.previous.
-macOS: press "Check updates" at the bottom-left. The app downloads and verifies the DMG and opens it; quit the app and drag the new app into Applications to replace the old one. If an older version fails immediately, download the DMG for your chip from the release page in a browser: arm64 for Apple silicon, x64 for Intel.
-Release page: https://github.com/bacoyc0928-art/research-progress-recorder/releases/latest
-
-
-【6】常见问题 / Troubleshooting
-
-- 登录提示 401：令牌无效或已过期，请重新创建。
-- 登录提示 403 / 404：确认已接受仓库邀请，并且使用的是勾选了 repo 的 classic 令牌。
-- 看不到成员或帖子：先确认已登录，再在成员资料页点「刷新」。
-- Windows 首次运行出现 SmartScreen：点「更多信息 → 仍要运行」。程序没有购买代码签名证书。
-- macOS 提示无法验证开发者：确认 DMG 来自上述发布页后，先尝试打开一次，再到「系统设置 → 隐私与安全性」点「仍要打开」。如果提示文件已损坏或会损害电脑，请停止使用并反馈原文。
-- 上传只成功一部分：多文件上传不是一次性完成的，重新上传即可，同名文件会被覆盖。
-- 检查更新失败：多为网络问题或 GitHub 暂时限流，请稍后重试，或直接从发布页下载。
-
-- 401 on sign-in: the token is invalid or expired; create a new one.
-- 403 / 404 on sign-in: make sure you accepted the invitation and use a classic token with repo.
-- No members or posts: check that you are signed in, then press Refresh on Members.
-- SmartScreen on first run (Windows): choose "More info → Run anyway". The app has no paid code-signing certificate.
-- "Developer cannot be verified" (macOS): after confirming the DMG came from the release page, try to open the app once, then choose Open Anyway in System Settings → Privacy & Security. If macOS says the file is damaged or harmful, stop and report the exact message.
-- Upload only partly succeeded: multi-file uploads are not all-or-nothing; upload again and same-named files are overwritten.
-- Update check failed: usually the network or a temporary GitHub rate limit; retry later or download from the release page.
-
-
-【7】安全与隐私 / Security and privacy
-
-- 程序不记录活动日志。令牌只用于连接 GitHub，不会上传、打印或写进任何文件。请不要把令牌发给别人；不用时可在 GitHub 上撤销。
-- 能写入 research-data 的人在技术上可以修改任何成员的目录。请只邀请信任的成员。
-- 卸载程序不会撤销令牌，请到 GitHub 自行撤销。
-
-- The app keeps no activity log. The token is used only to talk to GitHub; it is never uploaded, printed or written to any file. Do not share it; revoke it on GitHub when no longer needed.
-- Anyone who can write to research-data can technically change any member's folder. Invite only trusted members.
-- Uninstalling does not revoke the token; revoke it on GitHub yourself."""
+def team_name(value):
+    """Only accept explicit owner/name pairs, never hosts, URLs or paths."""
+    value=value.strip() if isinstance(value,str) else ''
+    valid=re.fullmatch(r'[A-Za-z0-9](?:[A-Za-z0-9-]{0,37}[A-Za-z0-9])?/[A-Za-z0-9_.-]{1,100}',value)
+    if (not valid or value.split('/')[1] in ('.','..') or value.lower().endswith('.git')
+            or value.casefold()==RELEASE_REPO.casefold()):
+        raise ValueError('请使用独立的团队仓库 owner/name。 / Enter a separate team repository as owner/name.')
+    return value
 
 
 def version_key(value):
@@ -354,7 +254,6 @@ def update_error_message(error,en=False):
         return ('The update location is not writable. Quit the app and install the official DMG manually.\n\n' if en else '更新位置没有写入权限。请退出程序后，用官方 DMG 手动安装。\n\n')+str(error)
     return ('Update failed; no successful installation has been confirmed.\n\n' if en else '更新失败，尚未确认安装成功。\n\n')+str(error)
 
-RELEASE_REPO=DEFAULT_REPO.replace('/research-data','/research-progress-recorder')
 RELEASE_ASSET=re.compile(r'research-progress-recorder-\d+\.\d+\.\d+-(?:Windows\.zip|macOS-(?:arm64|x64)\.dmg)')
 
 def release_info():
@@ -508,8 +407,7 @@ def install_update(dmg,log_directory=None):
 
 class GitHub:
     def __init__(self, config, token):
-        self.repo = config.get('repo', DEFAULT_REPO); self.branch = config.get('branch') or 'main'; self.token = token
-        if not re.fullmatch(r'[A-Za-z0-9_.-]+/[A-Za-z0-9_.-]+', self.repo): raise ValueError('Repository must be owner/repo')
+        self.repo = team_name(config.get('repo')); self.branch = config.get('branch') or 'main'; self.token = token
         if not token: raise ValueError('Enter your own GitHub token')
     def request(self, method, endpoint, data=None, raw=False, binary=False):
         url = 'https://api.github.com' + endpoint
@@ -581,6 +479,7 @@ class GitHub:
 def docx(folder, project, category, title, direct=False):
     folder = Path(folder) if direct else Path(folder)/'本地文档'; folder.mkdir(parents=True,exist_ok=True)
     safe = re.sub(r'[\x00-\x1f/\\:*?"<>|]', '_', title).strip(' .')[:100] or 'Untitled'
+    while len(safe.encode('utf-8'))>230: safe=safe[:-1]
     target = folder/(safe+'.docx'); n=1
     while target.exists(): n+=1; target=folder/f'{safe} ({n}).docx'
     def para(text, bold=False):
@@ -599,14 +498,9 @@ def within(path, root):
 def repo_problem_text(error, en):
     code=getattr(error,'code',None)
     if code==401:
-        return ('GitHub rejected the token (HTTP 401): it is invalid, expired or revoked.\n\nCreate a new token: Settings -> Developer settings -> Personal access tokens -> Tokens (classic), tick the repo scope, then paste it here.'
-                if en else 'GitHub 拒绝了该令牌（HTTP 401）：令牌无效、已过期或被撤销。\n\n请到 GitHub -> Settings -> Developer settings -> Personal access tokens -> Tokens (classic) 重新生成，勾选 repo 权限，再粘贴到这里。')
-    if code==403:
-        return ('GitHub refused access (HTTP 403): the token most likely lacks write access to this repository.\n\nA classic PAT needs the repo scope; fine-grained tokens are not supported for repositories owned by another account.'
-                if en else 'GitHub 拒绝访问（HTTP 403）：令牌很可能没有该仓库的写入权限。\n\nclassic PAT 请勾选 repo；他人账号下的私有仓库不支持 fine-grained 令牌。')
-    if code==404:
-        return ('GitHub returned 404: this token cannot see the repository.\n\n1. Is the collaborator invitation accepted? Open the repository in a browser as yourself.\n2. Fine-grained tokens cannot access a repository owned by another account - external collaborators need a classic PAT with the repo scope.\n3. Is the repository name exactly owner/repo?\n4. Is the token unexpired?'
-                if en else 'GitHub 返回 404：这个令牌看不到该仓库。\n\n1. 协作者邀请是否已接受？用本人账号在浏览器能打开该仓库才算生效。\n2. fine-grained 令牌无法访问他人账号的私有仓库，外部协作者必须用 classic PAT 并勾选 repo。\n3. 仓库名是否完全等于 owner/repo？\n4. 令牌是否已过期？')
+        return 'Sign-in failed (401). Check your account and try again.' if en else '登录失败（401）。请核对账号后重试。'
+    if code in (403,404):
+        return ('Check the team repository and your access rights.' if en else '请核对团队仓库名称以及账号的访问权限。')+f' ({code})'
     return str(error)
 
 def append_activity_to(api,path,login,action,detail,limit):
@@ -640,7 +534,7 @@ def post_parse(name):
     ts=pid[:14]
     return dict(id=pid,author=rest[:dash],time=f'{ts[:4]}-{ts[4:6]}-{ts[6:8]} {ts[8:10]}:{ts[10:12]}')
 
-def list_posts(api):
+def list_posts(api, include_body=True):
     try: rows=api.request('GET',api.endpoint('posts')+'?ref='+urllib.parse.quote(api.branch,safe=''))
     except urllib.error.HTTPError as error:
         if error.code==404: return []
@@ -650,8 +544,11 @@ def list_posts(api):
         if row.get('type')!='file' or not row.get('name','').endswith('.txt'): continue
         item=post_parse(row['name'])
         if not item: continue
-        try: item['body']=api.request('GET',api.endpoint('posts/'+row['name'])+'?ref='+urllib.parse.quote(api.branch,safe=''),raw=True)
-        except urllib.error.HTTPError: item['body']=''
+        if include_body:
+            try: item['body']=api.request('GET',api.endpoint('posts/'+row['name'])+'?ref='+urllib.parse.quote(api.branch,safe=''),raw=True)
+            except urllib.error.HTTPError as error:
+                if error.code==404: continue  # removed while the list was loading
+                raise
         out.append(item)
     out.sort(key=lambda x:x['id'],reverse=True)
     return out
@@ -738,6 +635,24 @@ def dialog_geometry(width,height,screen,parent):
     top=max(by+top_gap,min(py+(ph-height)//2,by+bh-height-bottom_gap))
     return width,height,left,top
 
+def records_folder(value, files_root, *, migrate=False, must_exist=True):
+    """Resolve the active local directory, never silently switch a user's storage."""
+    base=no_links(files_root)
+    workspace=base/'PersonalWorkspaceSRRec'
+    default=workspace/'Mat_Local'
+    if not value:
+        path=default
+    else:
+        if not Path(value).is_absolute(): raise ValueError('Choose an absolute records folder')
+        path=no_links(value)
+    if migrate and path==workspace: path=default
+    if (path==base or path in base.parents or
+            (base in path.parents and path!=default and default not in path.parents)):
+        raise ValueError('请选择专用记录文件夹，而非程序目录或临时目录。 / Use a dedicated records folder, not app or temporary storage.')
+    if must_exist and not path.is_dir():
+        raise ValueError('记录文件夹不可用，请重新选择。 / Records folder unavailable. Please choose another folder.')
+    return path
+
 class Client:
     def clean_previous_data(self):
         """0.2.0 一次性迁移：清掉更早版本的软件数据（配置、日志、默认库副本、成员缓存），
@@ -800,16 +715,31 @@ class Client:
         # Keep legacy research JSON intact. 0.1.0 file channels never rewrite it.
         if self.datafile.exists(): normalize(json.loads(self.datafile.read_text(encoding='utf-8-sig')))
         self.en=self.config.get('language','zh')=='en'; self.busy=False; self.events=queue.Queue()
+        try: self.team_repo=team_name(self.config.get('repo'))
+        except ValueError: self.team_repo=''
+        self._team_storage()
         self.smoke=smoke; self.disabled=[]; self.login=''
         self.session_token=''; self.session_login=''
-        self.saved=remembered_blob(); self.use_token_mode=False
-        progress=Path(self.config.get('progress') or self.files_root/'PersonalWorkspaceSRRec')
-        if not progress.is_dir(): progress=self.files_root/'PersonalWorkspaceSRRec'
-        progress.mkdir(parents=True,exist_ok=True); self.config['progress']=str(progress)
-        self.config.setdefault('workspace',str(self.files_root)); atomic(self.configfile,self.config)
-        root.title('SRPRecorder2027 · '+VERSION); root.geometry('1120x760'); root.minsize(940,640)
-        self.build(); root.protocol('WM_DELETE_WINDOW',self.close); root.after(100,self.poll)
-        if not smoke: root.after(300,self.show_update_result)
+        self.saved=None if smoke else remembered_blob(); self.use_token_mode=False
+        self.background=queue.Queue()
+        self._posts_pending=False; self._news_timer=None; self._result_timer=None
+        self._closing=False; self._poll_timer=None
+        # A disconnected external drive must not redirect work to another folder.
+        try:
+            progress=records_folder(self.config.get('progress'),self.files_root,migrate=True,must_exist=False)
+        except (ValueError,OSError):
+            progress=self.config.get('progress') or self.mat_local
+        self.config['progress']=str(progress)
+        atomic(self.configfile,self.config)
+        root.title('SRPRecorder2027 · '+VERSION)
+        screen=(root.winfo_screenwidth(),root.winfo_screenheight())
+        available=(max(680,screen[0]-32),max(500,screen[1]-100))
+        root.geometry(f'{min(1120,available[0])}x{min(760,available[1])}')
+        root.minsize(min(880,available[0]),min(580,available[1]))
+        self.build(); root.protocol('WM_DELETE_WINDOW',self.close)
+        root.bind('<Destroy>',self._cancel_timers,add='+')
+        self._poll_timer=root.after(100,self.poll)
+        if not smoke: self._result_timer=root.after(300,self.show_update_result)
     def tr(self,zh,en):
         if not hasattr(self,'_translations'): self._translations={}
         self._translations[zh]=(zh,en); self._translations[en]=(zh,en)
@@ -831,7 +761,10 @@ class Client:
         def translate(widget):
             kind=widget.winfo_class()
             if kind in ('TLabel','TButton','TCheckbutton','Label','Button','TLabelframe'):
-                widget.configure(text=self.display_language(str(widget.cget('text'))))
+                if hasattr(widget,'_captions'):
+                    widget.configure(text=widget._captions[1 if self.en else 0])
+                elif not getattr(widget,'_literal',False):
+                    widget.configure(text=self.display_language(str(widget.cget('text'))))
             elif kind=='Treeview':
                 for column in widget['columns']:
                     widget.heading(column,text=self.display_language(widget.heading(column,'text')))
@@ -845,23 +778,32 @@ class Client:
         self.status.set(self.display_language(self.status.get()))
         self.update_login_ui()
         self.personal_label.configure(text=self.personal_display())
-        self.refresh_references()   # 参考资料页的文件夹名称和空状态提示随语言切换
+        self.refresh_references()
+        if hasattr(self,'progress_tree'): self.refresh_progress_files()
+        # Button intrinsic widths change with the language even when the bar
+        # itself has not resized. Re-measure hidden and visible bars once.
+        for bar in getattr(self,'_bars',[]):
+            if bar.winfo_exists(): bar._reflow()
         for item in self.members_tree.get_children():
             values=list(self.members_tree.item(item,'values'))
             if len(values)>1:
                 values[1]=self.display_language(values[1]); self.members_tree.item(item,values=values)
     def button(self,parent,zh,en,command,primary=False):
         b=self.ttk.Button(parent,text=self.tr(zh,en),command=lambda:self.guarded(command))
+        b._captions=(zh,en)
         # 主要操作用系统默认按钮样式（macOS 上为蓝色），与 Windows 的蓝底主要按钮对应。
         if primary: b.configure(default='active')
         if hasattr(parent,'_flow_buttons'):
-            parent._flow_buttons.append(b); self.root.after_idle(parent._reflow)
+            parent._flow_buttons.append(b); parent._reflow()
         else: b.pack(side='left',padx=4,pady=5)
         return b
     def flow_bar(self,parent,**pack_options):
         bar=self.ttk.Frame(parent,height=34); bar.pack(fill='x',**pack_options)
         bar._flow_buttons=[]; bar._flow_key=None
+        if not hasattr(self,'_bars'): self._bars=[]
+        self._bars=[b for b in self._bars if b.winfo_exists()]+[bar]
         def reflow(event=None):
+            if not bar.winfo_exists(): return
             available=max(1,bar.winfo_width())
             key=(available,tuple((b.winfo_reqwidth(),b.winfo_reqheight()) for b in bar._flow_buttons))
             if key==bar._flow_key: return
@@ -872,7 +814,7 @@ class Client:
                 b.place(x=x,y=y,width=width,height=height)
                 x+=width+8; line=max(line,height)
             bar.configure(height=y+line+5)
-        bar._reflow=reflow; bar.bind('<Configure>',reflow)
+        bar._reflow=reflow; bar.bind('<Configure>',reflow); bar.bind('<Map>',reflow)
         return bar
     def bottom_bar(self,win,flow=False,**pad):
         """弹窗按钮栏：放在底部并排在打包顺序最前，弹窗缩小时先压缩内容而不是按钮。"""
@@ -889,29 +831,61 @@ class Client:
         if self.busy: return
         try: fn()
         except Exception as error: self.mb.showerror(self.tr('操作失败','Operation failed'),str(error),parent=self.root)
+    def _cancel_timers(self,event=None):
+        if event is not None and event.widget is not self.root: return
+        self._closing=True
+        for key in ('_news_timer','_poll_timer','_result_timer'):
+            timer=getattr(self,key,None)
+            if timer:
+                try: self.root.after_cancel(timer)
+                except self.tk.TclError: pass
+                setattr(self,key,None)
     def close(self):
-        if self.busy: self.mb.showinfo('SRPRecorder2027',self.tr('请等待当前传输完成。','Wait for the current transfer to finish.')); return
-        if getattr(self,'help_dirty',False):
-            self.save_help_draft()
+        if self.busy:
+            self.mb.showinfo('SRPRecorder2027',self.tr('请等待当前传输完成。','Wait for the current transfer to finish.'))
+            return False
+        try:
+            if getattr(self,'help_dirty',False): self.save_help_draft()
+        except OSError as error:
+            self.mb.showerror('SRPRecorder2027',self.tr('未能保存草稿，窗口保持打开：','Draft not saved. The window was left open: ')+str(error),parent=self.root)
+            return False
+        self._cancel_timers()
         self.clear_public_temp()
         self.root.destroy()
+        return True
     def poll(self):
+        self._poll_timer=None
+        if self._closing: return
         try:
-            done,result,error=self.events.get_nowait(); self.busy=False
-            for w,state in self.disabled:
-                try: w.configure(state=state)
-                except Exception: pass
-            if error:
-                self.status.set(self.tr('更新未完成，详见错误说明。','Update incomplete; see the error details.') if isinstance(error,UpdateError) else self.tr('操作失败；上传可能部分完成，旧下载副本保留。','Failed; uploads may be partially complete. Previous downloads were preserved.'))
-                if isinstance(error,UpdateError): self.update_failed(error)
-                else: self.mb.showerror('SRPRecorder2027',str(error),parent=self.root)
-            else:
-                try: done(result)
-                except Exception as failure: self.mb.showerror('SRPRecorder2027',str(failure),parent=self.root)
-        except queue.Empty: pass
-        if self.root.winfo_exists(): self.root.after(100,self.poll)
+            while not self.background.empty():
+                account,folder,repo,sig=self.background.get_nowait()
+                self.news_busy=False
+                if account==self.session_login and folder==self.config.get('progress') and repo==self.team_repo:
+                    self.apply_news(sig)
+            if not self.events.empty():
+                done,result,error=self.events.get_nowait(); self.busy=False
+                for w,state in self.disabled:
+                    try: w.configure(state=state)
+                    except self.tk.TclError: pass
+                self.disabled=[]
+                if error:
+                    self.status.set(self.tr('更新未完成，详见错误说明。','Update incomplete; see the error details.') if isinstance(error,UpdateError) else self.tr('操作未完成，请查看错误详情。','Action incomplete. See details.'))
+                    if isinstance(error,UpdateError): self.update_failed(error)
+                    else: self.mb.showerror('SRPRecorder2027',str(error),parent=self.root)
+                else:
+                    self.status.set(self.tr('就绪','Ready'))
+                    done(result)
+            # Sign-in starts a roster request. Do not lose Quick Post because
+            # run() disallows simultaneous foreground tasks; start it when shown.
+            if not self._closing and self._posts_pending and not self.busy and self.session_token and self.book.index(self.book.select())==1:
+                self._posts_pending=False
+                self.refresh_posts()
+        except Exception as failure:
+            if not self._closing: self.mb.showerror('SRPRecorder2027',str(failure),parent=self.root)
+        finally:
+            if not self._closing: self._poll_timer=self.root.after(100,self.poll)
     def run(self,work,done):
-        if self.busy: return
+        if self.busy or self._closing: return
         self.busy=True; self.status.set(self.tr('正在处理…','Working…')); self.disabled=[]
         def disable(w):
             for child in w.winfo_children(): disable(child)
@@ -925,25 +899,33 @@ class Client:
         threading.Thread(target=job,daemon=True).start()
     def build(self):
         ttk=self.ttk
-        # 表格行高按实际字体行距设定：高 DPI 下字体放大而默认行高不变，会截掉文字下半部分。
-        try:
-            import tkinter.font as tkfont
-            line=tkfont.nametofont('TkDefaultFont').metrics('linespace')
-            ttk.Style(self.root).configure('Treeview',rowheight=max(20,line+8))
-        except Exception: pass
+        # Keep the platform's native tab, button and focus rendering; use a
+        # single, quiet hierarchy for the app header, section tools and status.
+        import tkinter.font as tkfont
+        line=tkfont.nametofont('TkDefaultFont').metrics('linespace')
+        style=ttk.Style(self.root)
+        style.configure('Treeview',rowheight=max(26,line+10))
+        style.configure('Treeview.Heading',font='TkHeadingFont')
+        style.configure('Section.TLabelframe.Label',font='TkHeadingFont')
         self.root.columnconfigure(0,weight=1); self.root.rowconfigure(1,weight=1)
-        header=ttk.Frame(self.root,padding=12); header.grid(row=0,column=0,sticky='ew')
-        ttk.Label(header,text='SRPRecorder2027  '+VERSION,font=('',17,'bold')).pack(side='left')
+        header=self.tk.Frame(self.root,bg='#142844',padx=18,pady=9)
+        header.grid(row=0,column=0,sticky='ew'); header.columnconfigure(1,weight=1)
+        self.tk.Label(header,text='SRPRecorder',font=('',17,'bold'),fg='#ffffff',bg='#142844').grid(row=0,column=0,sticky='w')
+        self.tk.Label(header,text=self.tr('研究进度记录','Research Progress'),font=('',12),fg='#c1d3f3',bg='#142844').grid(row=0,column=1,sticky='w',padx=(12,0))
         self.lang_btn=ttk.Button(header,text=('中文' if self.en else 'EN'),command=self.toggle_language,width=6)
-        self.lang_btn.pack(side='right',padx=6)
-        self.button(header,'更换工作文件夹','Change Workspace',self.choose_workspace)
-        self.book=ttk.Notebook(self.root); self.book.grid(row=1,column=0,sticky='nsew',padx=12,pady=6)
+        self.repo_btn=ttk.Button(header,text=self.tr('团队仓库','Team Repository'),command=lambda:self.guarded(self.configure_repository))
+        self.repo_btn.grid(row=0,column=2,padx=(6,10))
+        self.lang_btn.grid(row=0,column=3,sticky='e')
+        self.book=ttk.Notebook(self.root); self.book.grid(row=1,column=0,sticky='nsew',padx=14,pady=(12,6))
         self.book.bind('<<NotebookTabChanged>>', lambda e:self.on_tab_changed(e))
+        for index in range(6):
+            self.root.bind(('<Command-' if sys.platform=='darwin' else '<Control-')+str(index+1)+'>',
+                lambda _,i=index:self.guarded(lambda:self.book.select(i)))
         self.tabs=[]; self.tab_base=[]
-        self.tab_labels=[('成员资料','Members'),('Quick Post','Quick Post'),('参考资料','Refs'),('本地记录','Local Records'),('进度同步','Progress Sync'),('使用说明','Help')]
+        self.tab_labels=[('成员资料','Members'),('Quick Post','Quick Post'),('参考资料','References'),('本地记录','Local Records'),('进度同步','Progress Sync'),('使用说明','Help')]
         for zh,en in self.tab_labels:
             label=('Quick Post' if zh=='Quick Post' else self.tr(zh,en))
-            panel=ttk.Frame(self.book,padding=16); self.book.add(panel,text=label); self.tabs.append(panel); self.tab_base.append(label)
+            panel=ttk.Frame(self.book,padding=(14,10)); self.book.add(panel,text=label); self.tabs.append(panel); self.tab_base.append(label)
         self.news_seen=dict(self.config.get('news') or {})
         self.build_login_bar()
         self.status=self.tk.StringVar(value=self.tr('就绪','Ready'))
@@ -951,15 +933,16 @@ class Client:
         bottom.columnconfigure(1,weight=1)
         self.update_btn=ttk.Button(bottom,text=self.tr('检查更新','Check updates'),command=self.check_updates)
         self.update_btn.grid(row=0,column=0,pady=2,sticky='w')
-        status_label=ttk.Label(bottom,textvariable=self.status,padding=6,width=1)
+        status_label=ttk.Label(bottom,textvariable=self.status,padding=(8,2),width=1)
         status_label.grid(row=0,column=1,sticky='ew')
-        status_label.bind('<Configure>',lambda e:status_label.configure(wraplength=max(100,e.width-12)))
+        # Long status and path strings must not push action rows off-screen.
         self.version_label=ttk.Label(bottom,text='v'+VERSION,foreground='#8a93a3')
         self.version_label.grid(row=0,column=2,padx=6,sticky='e')
         self.build_team(); self.build_posts(); self.build_references(); self.build_progress(); self.build_sync(); self.build_help()
         self.update_login_ui()
     def build_login_bar(self):
-        bar=self.ttk.Frame(self.root,padding=(12,6)); bar.grid(row=2,column=0,sticky='ew')
+        bar=self.ttk.Frame(self.root,padding=(16,6)); bar.grid(row=2,column=0,sticky='ew')
+        self.account_bar=bar
         self.avatar=self.tk.Canvas(bar,width=40,height=40,highlightthickness=0)
         try: self.avatar.configure(bg=self.root.cget('bg'))
         except Exception: pass
@@ -967,18 +950,20 @@ class Client:
         info=self.ttk.Frame(bar); info.pack(side='left',padx=10,anchor='w')
         self.login_name=self.ttk.Label(info,text='',font=('',11,'bold')); self.login_name.pack(anchor='w')
         self.login_hint=self.ttk.Label(info,text='',foreground='#5e697a'); self.login_hint.pack(anchor='w')
+        self.login_name._literal=True
         self.token_frame=self.ttk.Frame(bar)
         self.login_token=self.tk.StringVar()
         self.login_entry=self.ttk.Entry(self.token_frame,textvariable=self.login_token,show='●',width=16)
-        self.login_entry.pack(side='left',padx=6,fill='x',expand=True)
+        self.login_entry.bind('<Return>',lambda _:self.guarded(self.sign_in))
         self.login_show=self.tk.BooleanVar(value=False)
         self.login_show_btn=self.ttk.Checkbutton(self.token_frame,text=self.tr('显示','Show'),variable=self.login_show,command=self.toggle_login_show)
-        self.login_show_btn.pack(side='left',padx=3)
+        self.login_show_btn.pack(side='right',padx=3)
         self.remember_var=self.tk.BooleanVar(value=False)
         self.remember_btn=self.ttk.Checkbutton(self.token_frame,text=self.tr('记住登录','Remember'),variable=self.remember_var)
-        self.remember_btn.pack(side='left',padx=3)
+        self.remember_btn.pack(side='right',padx=3)
         self.login_btn=self.ttk.Button(self.token_frame,text=self.tr('登录','Sign In'),command=self.sign_in,default='active')
-        self.login_btn.pack(side='left',padx=4)
+        self.login_btn.pack(side='right',padx=4,before=self.login_show_btn)
+        self.login_entry.pack(side='left',padx=6,fill='x',expand=True)
         self.pin_frame=self.ttk.Frame(bar)
         self.login_pin=self.tk.StringVar()
         self.pin_entry=self.ttk.Entry(self.pin_frame,textvariable=self.login_pin,show='●',width=8,validate='key',validatecommand=(self.root.register(self.validate_pin),'%P'))
@@ -1000,7 +985,7 @@ class Client:
         c=self.avatar; c.delete('all')
         who=self.session_login or self.saved_login()
         initial=(who[:1].upper() if who else '?')
-        color='#2d6cdf' if who else '#404e68'
+        color='#265fca' if who else '#53637c'
         c.create_oval(2,2,38,38,fill=color,outline='')
         c.create_text(20,20,text=initial,fill='white',font=('',13,'bold'))
     def update_login_ui(self):
@@ -1022,6 +1007,8 @@ class Client:
         if hasattr(self,'post_text'): self.post_text.configure(state='normal' if signed else 'disabled')
         self.draw_avatar()
         self.update_github_state()
+        if hasattr(self,'sync_header'):
+            self.sync_header.configure(text=(self.tr('团队仓库 · ','Team · ')+self.team_repo) if self.team_repo else self.tr('先设置团队仓库，再登录 GitHub。','Choose a team repository, then sign in.'))
     def update_github_state(self):
         if not hasattr(self,'github_state'): return
         signed=bool(self.session_login)
@@ -1042,12 +1029,15 @@ class Client:
                 self.mb.showinfo('SRPRecorder2027',self.tr('两次输入不一致。','The two PINs do not match.'),parent=self.root); return None
         return pin
     def sign_in(self):
+        if self.busy or self.session_token: return
         token=self.login_token.get().strip()
         if not token:
             self.mb.showinfo('SRPRecorder2027',self.tr('请粘贴 GitHub 访问密钥。','Paste your GitHub token first.'),parent=self.root); return
+        if not self.team_repo and not self.configure_repository(): return
+        target=self.team_repo
         def work():
             try:
-                api=GitHub({'repo':DEFAULT_REPO,'branch':'main'},token)
+                api=GitHub({'repo':target,'branch':'main'},token)
                 login=api.login(); api.login_cached=login
                 return login,None
             except Exception as error:
@@ -1067,11 +1057,12 @@ class Client:
                 elif pin:
                     self.mb.showwarning('SRPRecorder2027',self.tr('保存到钥匙串失败。','Could not save to the Keychain.'),parent=self.root)
                 self.remember_var.set(False)
-            self.update_login_ui(); self.team(); self.refresh_posts(); self.update_news(); self._news_tick()
+            self.update_login_ui(); self._after_login()
             self.status.set(self.tr('已登录 ','Signed in as ')+login)
         self.run(work,done)
     def unlock_saved(self):
         if not self.saved or self.busy: return
+        if not self.team_repo and not self.configure_repository(): return
         pin=self.login_pin.get().strip()
         if not valid_pin(pin):
             self.status.set(self.tr('请输入 6 位数字。','Enter 6 digits.')); return
@@ -1090,8 +1081,13 @@ class Client:
         self.config['pin_fails']=0; atomic(self.configfile,self.config)
         self.session_login=blob.get('login',''); self.session_token=blob.get('token',''); self.login=self.session_login
         self.use_token_mode=False; self.update_login_ui()
-        self.team(); self.refresh_posts(); self.update_news(); self._news_tick()
+        self._after_login()
         self.status.set(self.tr('已解锁：','Unlocked: ')+self.session_login)
+    def _after_login(self):
+        self._posts_pending=True
+        self.post_status.configure(text=self.tr('打开本页即可刷新未读帖子。','Open this page to refresh unread posts.'))
+        self.team()
+        self._news_tick()
     def switch_to_token(self):
         self.use_token_mode=True; self.update_login_ui()
     def forget_saved(self):
@@ -1100,9 +1096,10 @@ class Client:
         remembered_delete(); self.saved=None; self.use_token_mode=False
         self.config['pin_fails']=0; atomic(self.configfile,self.config); self.update_login_ui()
     def sign_out(self):
+        if getattr(self,'busy',False): return
         if not self.mb.askyesno('SRPRecorder2027',self.tr('退出登录将直接关闭程序，确定退出？','Signing out closes the app. Continue?'),parent=self.root): return
-        self.session_login=''; self.session_token=''; self.login=''
-        self.close()
+        if self.close() is not False:
+            self.session_login=''; self.session_token=''; self.login=''
     def require_login(self):
         if self.session_token: return True
         self.mb.showinfo('SRPRecorder2027',self.tr('请先在窗口底部登录 GitHub 账号。','Sign in at the bottom first.'),parent=self.root)
@@ -1110,13 +1107,15 @@ class Client:
     def on_tab_changed(self,event=None):
         try: index=self.book.index(self.book.select())
         except Exception: return
-        if index==2 and not self.session_token:
-            self.status.set(self.tr('请先登录后查看参考文献与资料。','Sign in to view References.'))
-            self.book.select(0); return
         self.mark_news_seen(index)
-    def news_state(self):
-        api=GitHub({'repo':DEFAULT_REPO,'branch':'main'}, self.session_token)
-        posts=list_posts(api); read=set(read_ids(api,self.session_login))
+        if index==3 and hasattr(self,'progress_tree') and not self.busy: self.refresh_progress_files()
+        if index==1 and getattr(self,'_posts_pending',False) and not self.busy:
+            self._posts_pending=False
+            self.refresh_posts()
+    def news_state(self,session=None):
+        repo,login,credential=session or (getattr(self,'team_repo',''),self.session_login,self.session_token)
+        api=GitHub({'repo':repo,'branch':'main'},credential)
+        posts=list_posts(api,include_body=False); read=set(read_ids(api,login))
         unread=len([p for p in posts if p.get('id') not in read])
         newest=max([str(p.get('id') or '') for p in posts] or ['-'])
         members=','.join(sorted(FileChannels(api).members()))
@@ -1128,9 +1127,10 @@ class Client:
             except Exception: return '-'
         local=[]
         try:
-            for folder in (self.mat_local,self.reference_dir):
+            folder=records_folder(self.config.get('progress'),self.files_root) if hasattr(self,'files_root') else self.mat_local
+            for folder in (folder,self.reference_dir):
                 if folder.is_dir():
-                    for file in upload_files(folder):
+                    for file in candidate_files(folder):
                         stat=file.stat(); local.append((str(file),stat.st_size,stat.st_mtime_ns))
         except Exception: pass
         local_signature=hashlib.sha256(repr(sorted(local)).encode('utf-8')).hexdigest()
@@ -1146,13 +1146,15 @@ class Client:
     def update_news(self):
         """栏目未读红点：后台线程取状态（不禁用界面），完成后回到主线程更新标签。"""
         if not self.session_token or not getattr(self,'tab_base',None): return
-        if getattr(self,'news_busy',False): return
+        if getattr(self,'news_busy',False) or self._closing or self.smoke: return
         self.news_busy=True
+        account,folder,repo=self.session_login,self.config.get('progress'),self.team_repo
+        session=(repo,account,self.session_token)
         def job():
-            try: sig=self.news_state()
+            try: sig=self.news_state(session)
             except Exception: sig=None
-            try: self.root.after(0,lambda: self.apply_news(sig))
-            except Exception: self.news_busy=False
+            # Never call Tk from a worker; discard stale results in poll().
+            self.background.put((account,folder,repo,sig))
         threading.Thread(target=job,daemon=True).start()
     def apply_news(self,sig):
         self.news_busy=False
@@ -1161,8 +1163,8 @@ class Client:
         current=self.book.index(self.book.select())
         for idx,value in sig.items():
             seen=self.news_seen.get(str(idx))
-            if seen is None:
-                self.news_seen[str(idx)]=value; continue
+            if seen is None or idx==current:
+                self.news_seen[str(idx)]=value; self.book.tab(idx,text=self.tab_base[idx]); continue
             badge=(seen!=value and idx!=current)
             try: self.book.tab(idx,text=(('🔴  ' if badge else '')+self.tab_base[idx]))
             except Exception: pass
@@ -1178,20 +1180,83 @@ class Client:
     def _news_tick(self):
         try: self.update_news()
         finally:
-            try: self.root.after(90000,self._news_tick)
-            except Exception: pass
+            if not self.smoke and not self._closing:
+                self._news_timer=self.root.after(90000,self._news_tick)
     def log_activity(self,api,login,action,detail):
         """活动日志已取消（用户 2026-11-05 要求）：不再写入任何日志，只在操作后刷新红点。"""
         try: self.update_news()
         except Exception: pass
+    def _team_storage(self):
+        self.team_id=hashlib.sha256(self.team_repo.casefold().encode()).hexdigest()[:24] if self.team_repo else ''
+        root=self.files_root/'References'
+        self._help_root=self.home
+        if self.team_id:
+            root=root/'Teams'/self.team_id
+            self._help_root=self.home/'Teams'/self.team_id
+        self.default=root/'Default'; self.public_lib=root/'PublicLib'
+        for path in (self._help_root,self.default,self.public_lib):
+            no_links(path).mkdir(parents=True,exist_ok=True)
+    def help_file(self):
+        return getattr(self,'_help_root',self.home)/'help_local.md'
+    def draft_key(self):
+        return 'help_draft_dirty'+(':'+self.team_id if getattr(self,'team_id',None) else '')
+    def configure_repository(self):
+        if self.busy: return False
+        answer=self.ask.askstring(self.tr('团队仓库','Team Repository'),
+             self.tr('输入团队提供的 owner/name，不要粘贴链接或登录凭据。','Enter owner/name, not a URL or a credential.'),
+             initialvalue=self.team_repo,parent=self.root)
+        if answer is None: return False
+        try: name=team_name(answer)
+        except ValueError as error:
+            self.mb.showinfo('SRPRecorder2027',str(error),parent=self.root)
+            return False
+        if self.team_repo.casefold()==name.casefold(): return True
+        if self.post_text.get('1.0','end-1c').strip():
+            self.mb.showinfo('SRPRecorder2027',self.tr('请先保存或清空未发布的帖子。','Save or clear the unsent post before switching teams.'),parent=self.root)
+            return False
+        changing=bool(self.session_token or self.team_repo)
+        if changing and not self.mb.askyesno('SRPRecorder2027',self.tr(
+            '更换团队将退出当前会话。所有本地记录保留。继续切换到 ',
+            'Switching teams signs you out and keeps local records. Switch to ')+name+'?',parent=self.root):
+            return False
+        if self.help_dirty: self.save_help_draft()
+        # Commit only after validating the destination. Switching teams never
+        # initiates network activity and never carries old access into a request.
+        previous=self.team_repo
+        self.team_repo=name
+        try:
+            self._team_storage()
+            draft=self.help_file()
+            content=help_newlines(draft.read_text(encoding='utf-8-sig')) if draft.exists() else HELP_TEXT
+            config=dict(self.config,repo=name,news={}); config.pop('login',None)
+            atomic(self.configfile,config)
+        except Exception:
+            self.team_repo=previous
+            self._team_storage()
+            raise
+        self.config=config
+        self.session_token=self.session_login=self.login=''
+        if changing:
+            self.login_pin.set(''); self.login_token.set(''); self.login_show.set(False); self.toggle_login_show()
+        if self._news_timer: self.root.after_cancel(self._news_timer); self._news_timer=None
+        self.news_seen={}; self.news_sig={}; self._posts_pending=False
+        for index,text in enumerate(self.tab_base): self.book.tab(index,text=text)
+        for child in self.root.winfo_children():
+            if isinstance(child,self.tk.Toplevel): child.destroy()
+        self.members_tree.delete(*self.members_tree.get_children())
+        for card in self.post_inner.winfo_children(): card.destroy()
+        self.post_status.configure(text=self.tr('登录后查看帖子。','Sign in to see posts.'))
+        self._history_posts={}
+        self.clear_public_temp()
+        self.set_help_text(content); self.help_text.edit_reset()
+        self.help_dirty=draft.exists() and bool(self.config.get(self.draft_key(),True))
+        self.update_login_ui(); self.refresh_references()
+        self.personal_label.configure(text=self.personal_display())
+        self.status.set(self.tr('已选择团队仓库：','Team repository selected: ')+name)
+        return True
     def choose_workspace(self):
-        if not self.require_login(): return
-        value=self.fd.askdirectory(initialdir=self.config.get('workspace',str(self.files_root)))
-        if value: no_links(value); self.config['workspace']=value; atomic(self.configfile,self.config)
-    def language(self):
-        # 界面固定中英并显，不再切换语言；保留方法仅为兼容旧调用。
-        self.en=False
-        self.status.set(self.tr('界面固定中英双语显示。','Interface is always bilingual; language switching was removed.'))
+        # Legacy menu entry now opens the one real local-folder chooser.
+        self.choose_progress()
     def table(self,parent,columns):
         frame=self.ttk.Frame(parent); frame.pack(fill='both',expand=True)
         tree=self.ttk.Treeview(frame,columns=[str(i) for i in range(len(columns))],show='headings',selectmode='browse')
@@ -1202,7 +1267,7 @@ class Client:
     def api(self):
         if not self.session_token:
             raise ValueError(self.tr('请先在窗口底部登录 GitHub 账号。','Sign in at the bottom of the window first.'))
-        config={'repo':DEFAULT_REPO,'branch':'main'}
+        config={'repo':getattr(self,'team_repo',''),'branch':'main'}
         return GitHub(config,self.session_token),config
     def remember(self,api,config):
         self.login=api.login_cached if hasattr(api,'login_cached') else self.login
@@ -1211,24 +1276,14 @@ class Client:
     def channels(self,api): return FileChannels(api)
     def finish(self,api,config,message):
         self.remember(api,config); self.refresh_references(); self.status.set(message)
-    def personal_display(self): return (self.login or self.tr('未登录','Not configured'))+'  '+str(self.reference_dir)
+    def personal_display(self): return self.tr('本机参考资料 · ','Local references · ')+str(self.reference_dir)
     def personal_folder(self,login):
         # 0.2.2 规则：个人参考资料固定 PersonalWorkspaceSRRec/Reference，不再允许自选目录。
         self.reference_dir.mkdir(parents=True,exist_ok=True); return self.reference_dir
     def migrate_legacy(self):
-        # 0.2.2 规则：References 下只保留 Default（团队默认库）与 PublicLib（公共资料）；旧成员缓存/清单/personal 配置全部清掉。
-        try:
-            refs=self.files_root/'References'
-            if refs.is_dir():
-                for item in refs.iterdir():
-                    if item.is_dir():
-                        if item.name.lower() in ('default','publiclib'): continue
-                        shutil.rmtree(item,ignore_errors=True)
-                    elif item.suffix.lower()=='.json':
-                        try: item.unlink()
-                        except Exception: pass
-            if getattr(self,'config',None) is not None and self.config.pop('personal',None) is not None: atomic(self.configfile,self.config)
-        except Exception: pass
+        # Old member folders can contain local files. Hide them from the active
+        # navigation instead of recursively deleting unknown directories at startup.
+        return
     def team_destination(self,me,member): return child(self.public_temp,member)
     def clear_public_temp(self):
         # Public_Temp 只放本次临时下载的他人内容：启动与退出时都清空。
@@ -1242,11 +1297,14 @@ class Client:
     def build_team(self):
         p=self.tabs[0]; bar=self.flow_bar(p)
         self.button(bar,'打开 Reference','Open Reference',self.open_personal)
-        self.button(bar,'刷新成员','Refresh Members',self.team)
-        self.button(bar,'打开成员文件','Open Member Files',self.member_research)
-        self.button(bar,'下载并合并团队参考资料','Download Team References',self.team_references)
+        self.login_actions=[
+            self.button(bar,'刷新成员','Refresh Members',self.team),
+            self.button(bar,'打开成员文件','Open Member Files',self.member_research,primary=True),
+            self.button(bar,'下载团队参考资料','Download Team References',self.team_references)]
         self.github_state=self.wrapped_label(p,'',pack_options={'pady':(2,0)})
-        self.personal_label=self.wrapped_label(p,self.personal_display(),pack_options={'pady':10})
+        self.personal_label=self.ttk.Label(p,text=self.personal_display(),width=1,foreground='#5e697a')
+        self.personal_label.pack(fill='x',pady=(4,12))
+        self.personal_label._literal=True
         self.members_tree=self.table(p,[self.tr('GitHub 账号','GitHub login'),self.tr('状态','State')])
         self.members_tree.bind('<Double-1>',lambda _:self.guarded(self.member_research))
     def choose_personal(self):
@@ -1308,7 +1366,7 @@ class Client:
             try: where=str(file.parent.resolve().relative_to(root))
             except ValueError: where=str(file.parent)
             ident=tree.insert('', 'end',values=(file.name,where)); paths[ident]=file
-        bar=self.bottom_bar(dialog)
+        bar=self.bottom_bar(dialog,flow=True)
         def open_selected():
             selected=tree.selection()
             if selected: self.open_path(paths[selected[0]])
@@ -1316,7 +1374,7 @@ class Client:
         self.button(bar,'关闭','Close',dialog.destroy); tree.bind('<Double-1>',lambda _:self.guarded(open_selected))
     def build_posts(self):
         p=self.tabs[1]
-        self.post_text=self.tk.Text(p,height=4,wrap='word')
+        self.post_text=self.tk.Text(p,height=3,wrap='word',padx=10,pady=8,undo=True,relief='flat',highlightthickness=1,highlightbackground='#a5b5c9',highlightcolor='#265fca')
         self.post_text.pack(fill='x')
         bar=self.ttk.Frame(p); bar.pack(fill='x',pady=6)
         # 与 Windows 一致：未登录时发帖、历史、刷新都禁用，输入框只读（update_login_ui 统一切换）。
@@ -1332,13 +1390,15 @@ class Client:
         self.post_canvas.configure(yscrollcommand=sb.set)
         sb.pack(side='right',fill='y'); self.post_canvas.pack(side='left',fill='both',expand=True)
         self.post_inner=self.ttk.Frame(self.post_canvas)
-        self.post_canvas.create_window((0,0),window=self.post_inner,anchor='nw')
+        item=self.post_canvas.create_window((0,0),window=self.post_inner,anchor='nw')
+        self.post_canvas.bind('<Configure>',lambda e:self.post_canvas.itemconfigure(item,width=max(1,e.width)))
         self.post_inner.bind('<Configure>',lambda e:self.post_canvas.configure(scrollregion=self.post_canvas.bbox('all')))
         self._history_posts={}
     def refresh_posts(self):
-        if not hasattr(self,'post_inner'): return
-        for w in self.post_inner.winfo_children(): w.destroy()
+        if not hasattr(self,'post_inner') or self.busy: return
+        self._posts_pending=False
         if not self.session_token:
+            for w in self.post_inner.winfo_children(): w.destroy()
             self.post_status.configure(text=self.tr('请先在窗口底部登录。','Sign in at the bottom first.')); return
         api,config=self.api()
         def work():
@@ -1364,16 +1424,18 @@ class Client:
         head=self.ttk.Label(card,text=post['author']+'  ·  '+post['time'],font=('',11,'bold'))
         head.pack(anchor='w')
         preview=' '.join(str(post.get('body','')).split())[:140]
-        body=self.ttk.Label(card,text=preview or '(空)',wraplength=760,foreground='#5e697a')
-        body.pack(anchor='w',pady=(2,6))
+        head._literal=True
+        body=self.wrapped_label(card,preview or self.tr('(空)','(Empty)'),pack_options={'pady':(3,5)},foreground='#5e697a')
+        body._literal=True
         bar=self.ttk.Frame(card); bar.pack(fill='x')
         self.ttk.Button(bar,text=self.tr('查看','Open'),command=lambda:self.view_post(post,login)).pack(side='left')
         self.ttk.Button(bar,text=self.tr('已阅','Mark Read'),command=lambda:self.mark_post_read(post,login)).pack(side='left',padx=4)
         if post['author'].lower()==login.lower():
             self.ttk.Button(bar,text=self.tr('删除','Delete'),command=lambda:self.delete_post(post,login)).pack(side='left',padx=4)
         for w in (card,head,body):
-            w.bind('<Button-1>',lambda e,p=post:self.view_post(p,login))
+            w.bind('<Button-1>',lambda e,p=post:self.guarded(lambda:self.view_post(p,login)))
     def publish_post(self):
+        if self.busy: return
         api,config=self.api()
         text=self.post_text.get('1.0','end-1c').strip()
         if not text:
@@ -1383,7 +1445,7 @@ class Client:
             publish_post(api,login,text)
             return True
         def done(_):
-            self.post_text.delete('1.0','end')
+            if self.post_text.get('1.0','end-1c').strip()==text: self.post_text.delete('1.0','end')
             self.finish(api,config,self.tr('已发布。','Published.'))
             self.refresh_posts()
         self.run(work,done)
@@ -1470,19 +1532,26 @@ class Client:
         self.ref_folders=self.ttk.Treeview(body,show='tree',selectmode='browse')
         self.ref_folders.column('#0',width=240,stretch=False)
         self.ref_folders.grid(row=0,column=0,sticky='ns',padx=(0,12))
+        folders_y=self.ttk.Scrollbar(body,orient='vertical',command=self.ref_folders.yview)
+        self.ref_folders.configure(yscrollcommand=folders_y.set)
+        folders_y.grid(row=0,column=0,sticky='nse')
         self.ref_folders.bind('<<TreeviewSelect>>',lambda _:self.show_ref_folder())
         right=self.ttk.Frame(body); right.grid(row=0,column=1,sticky='nsew')
         head=self.ttk.Frame(right); head.pack(fill='x')
         self.ref_title=self.ttk.Label(head,text='',font=('',13,'bold')); self.ref_title.pack(anchor='w')
-        self.ref_path_label=self.ttk.Label(head,text='',foreground='#5e697a'); self.ref_path_label.pack(anchor='w',pady=(2,4))
-        bar=self.ttk.Frame(head); bar.pack(fill='x',pady=(0,6))
+        self.ref_path_label=self.ttk.Label(head,text='',foreground='#5e697a',width=1)
+        self.ref_path_label.pack(fill='x',pady=(2,4)); self.ref_path_label._literal=True
+        bar=self.flow_bar(head,pady=(0,6))
         self.ref_open_btn=self.button(bar,'打开文件','Open File',self.open_reference,primary=True)
         self.button(bar,'打开文件夹','Open Folder',self.open_ref_folder)
         self.button(bar,'刷新','Refresh',self.refresh_references)
         self.ref_tree=self.table(right,[self.tr('名称','Name'),self.tr('子文件夹','Subfolder'),self.tr('大小','Size'),self.tr('修改时间','Modified')])
-        self.ref_tree.column('0',width=340); self.ref_tree.column('1',width=140); self.ref_tree.column('2',width=90); self.ref_tree.column('3',width=150)
+        self.ref_tree.column('0',width=230,minwidth=145); self.ref_tree.column('1',width=120,minwidth=90)
+        self.ref_tree.column('2',width=88,minwidth=72,stretch=False,anchor='e')
+        self.ref_tree.column('3',width=152,minwidth=142,stretch=False,anchor='center')
         self.ref_tree.bind('<Double-1>',lambda _:self.guarded(self.open_reference))
-        self.ref_empty=self.ttk.Label(right,text='',foreground='#5e697a',justify='center')
+        self.ref_empty=self.ttk.Label(right,text='',foreground='#5e697a',justify='center',anchor='center')
+        self.ref_empty.bind('<Configure>',lambda e:self.ref_empty.configure(wraplength=max(100,e.width-20)))
         self.ref_paths={}; self.ref_folder_items=[]
         self.refresh_references()
     def ref_folder_list(self):
@@ -1492,6 +1561,10 @@ class Client:
                 self.tr('还没有公共资料。\n在“进度同步”点“下载公共资料库”，文件会永久保存在这里。','No public files yet.\nUse Progress Sync → Download Public Library; files stay here permanently.')),
                (self.tr('我的参考资料','My references'),self.reference_dir,
                 self.tr('这里放你自己的参考资料（PersonalWorkspaceSRRec/Reference）。','Put your own references here (PersonalWorkspaceSRRec/Reference).'))]
+        if self.team_id:
+            for label,leaf in ((self.tr('旧版资料 · 默认','Earlier · Default'),'Default'),(self.tr('旧版资料 · 公共','Earlier · Public'),'PublicLib')):
+                prior=self.files_root/'References'/leaf
+                if prior.is_dir() and any(prior.iterdir()): items.append((label,prior,''))
         if self.public_temp.is_dir():
             for d in sorted([d for d in self.public_temp.iterdir() if d.is_dir()],key=lambda d:d.name.lower()):
                 items.append((self.tr('他人内容（临时）· ','Others (temp) · ')+d.name,d,self.tr('该成员还没有可查看的文件。','No files from this member.')))
@@ -1539,8 +1612,8 @@ class Client:
             self.ref_empty.pack_forget()
             if not frame.winfo_manager(): frame.pack(fill='both',expand=True)
         else:
-            frame.pack_forget(); self.ref_empty.configure(text=empty); self.ref_empty.pack(fill='both',expand=True,pady=40)
-        self.ref_open_btn.configure(state='normal' if files else 'disabled')
+            frame.pack_forget(); self.ref_empty.configure(text=empty); self.ref_empty.pack(fill='both',expand=True,pady=14)
+        self.ref_open_btn.configure(state='normal' if files and not self.busy else 'disabled')
     def current_ref_folder(self):
         sel=self.ref_folders.selection()
         return self.ref_folder_ids[sel[0]][1] if sel and sel[0] in getattr(self,'ref_folder_ids',{}) else None
@@ -1554,81 +1627,124 @@ class Client:
             Path(folder).mkdir(parents=True,exist_ok=True); self.open_path(folder)
     def build_progress(self):
         p=self.tabs[3]; self.progress=self.tk.StringVar(value=self.config['progress'])
-        self.ttk.Label(p,text=self.tr('本地记录文件夹','Local Records Folder'),font=('',14,'bold')).pack(anchor='w',pady=12)
-        self.ttk.Entry(p,textvariable=self.progress,state='readonly').pack(fill='x')
-        # 第一行：常用操作（新建文档为主要按钮）；第二行：打开三个固定文件夹。原先 7 个按钮挤在一行且有重复。
-        bar=self.flow_bar(p,pady=(10,2))
+        title=self.ttk.Frame(p); title.pack(fill='x',pady=(2,8))
+        self.ttk.Label(title,text=self.tr('本地记录','Local Records'),font=('',15,'bold')).pack(side='left')
+        self.ttk.Label(title,text=self.tr('仅保存在本机，上传需单独选择。','Saved locally. Upload only what you select.'),foreground='#5e697a').pack(side='left',padx=14)
+        path=self.ttk.Entry(p,textvariable=self.progress,state='readonly')
+        path.pack(fill='x'); self.progress_path=path
+        bar=self.flow_bar(p,pady=(6,4))
         self.button(bar,'新建文档','New Document',self.new_document,primary=True)
+        self.button(bar,'打开文件夹','Open Folder',lambda:self.open_path(self.active_records()))
         self.button(bar,'选择文件夹','Choose Folder',self.choose_progress)
+        self.button(bar,'恢复默认目录','Use Default Folder',lambda:self.use_progress(self.mat_local))
         self.button(bar,'刷新','Refresh',self.refresh_progress_files)
-        folders=self.ttk.Frame(p); folders.pack(fill='x',pady=(0,8))
-        self.ttk.Label(folders,text=self.tr('打开文件夹：','Open folder:'),foreground='#5e697a').pack(side='left',padx=(4,2))
-        self.button(folders,'工作资料 Mat_Local','Working files (Mat_Local)',lambda:self.open_path(str(self.mat_local)))
-        self.button(folders,'个人参考 Reference','My references (Reference)',lambda:self.open_path(str(self.reference_dir)))
-        self.button(folders,'他人内容 Public_Temp','Others, temporary (Public_Temp)',lambda:self.open_path(str(self.public_temp)))
+        search=self.ttk.Frame(p); search.pack(fill='x',pady=(0,8))
+        self.ttk.Label(search,text=self.tr('筛选','Filter')).pack(side='left',padx=(0,8))
+        self.record_filter=self.tk.StringVar()
+        field=self.ttk.Entry(search,textvariable=self.record_filter,width=20)
+        field.pack(side='left',fill='x',expand=True)
+        field.bind('<Escape>',lambda _:self.record_filter.set(''))
+        self.record_filter.trace_add('write',lambda *_:self._render_records())
+        self.record_count=self.ttk.Label(search,text='',foreground='#5e697a')
+        self.record_count.pack(side='right',padx=10)
         self.progress_tree=self.table(p,[self.tr('名称','Name'),self.tr('大小','Size'),self.tr('修改','Modified')])
-        self.progress_tree.column('0',width=420); self.progress_tree.column('1',width=140); self.progress_tree.column('2',width=200)
-        self.progress_tree.bind('<Double-1>',lambda _:self.open_progress_item())
-        self.wrapped_label(p,self.tr('新文档与列表使用 Mat_Local；所选文件夹是上传备用来源。本机保存不等于上传。','Documents and list use Mat_Local; the selected folder is an upload fallback. Local saves do not upload automatically.'),pack_options={'pady':12})
+        self.progress_tree.column('0',width=420); self.progress_tree.column('1',width=130,anchor='e',stretch=False)
+        self.progress_tree.column('2',width=185,anchor='center',stretch=False)
+        self.progress_tree.bind('<Double-1>',lambda _:self.guarded(self.open_progress_item))
+        self.progress_tree.bind('<Return>',lambda _:self.guarded(self.open_progress_item))
         self.refresh_progress_files()
+    def active_records(self):
+        return records_folder(self.progress.get(),self.files_root)
     def refresh_progress_files(self):
-        tree=getattr(self,'progress_tree',None)
-        if tree is None: return
-        tree.delete(*tree.get_children())
-        folder=str(self.mat_local)
-        if not Path(folder).is_dir(): return
+        if not hasattr(self,'progress_tree'): return
+        self._records=[]; self._records_error=False
         try:
-            root=Path(folder)
-            for d in sorted([x for x in root.iterdir() if x.is_dir()],key=lambda x:x.name.lower()):
-                tree.insert('','end',values=(d.name+'\\','<folder>',dt.datetime.fromtimestamp(d.stat().st_mtime).strftime('%Y-%m-%d %H:%M')),tags=(str(d),))
-            for f in sorted([x for x in root.iterdir() if x.is_file()],key=lambda x:x.name.lower()):
-                tree.insert('','end',values=(f.name,str(max(1,f.stat().st_size//1024))+' KB',dt.datetime.fromtimestamp(f.stat().st_mtime).strftime('%Y-%m-%d %H:%M')),tags=(str(f),))
-        except Exception as error:
-            self.status.set(self.tr('读取文件夹失败：','Failed to list folder: ')+str(error))
+            folder=self.active_records()
+            for item in folder.iterdir():
+                if item.name.startswith(('.', '~$')) or item.is_symlink(): continue
+                try:
+                    no_links(item); stat=item.stat()
+                    directory=item.is_dir()
+                    if not directory and not item.is_file(): continue
+                    self._records.append((directory,item,stat.st_size,stat.st_mtime))
+                except (ValueError,OSError): continue
+            self._records.sort(key=lambda row:(not row[0],row[1].name.casefold()))
+        except (ValueError,OSError) as error:
+            self._records_error=True
+            self.status.set(self.tr('读取文件夹失败：','Folder unavailable: ')+str(error))
+        self._render_records()
+        self.progress_path.xview_moveto(1.0)
+    def _render_records(self):
+        if not hasattr(self,'progress_tree'): return
+        tree=self.progress_tree
+        tree.delete(*tree.get_children()); self._record_paths={}
+        query=self.record_filter.get().casefold().strip()
+        for directory,path,size,modified in self._records:
+            if query not in path.name.casefold(): continue
+            pretty=self.tr('文件夹','Folder') if directory else ('%s KB'%format((size+1023)//1024,','))
+            ident=tree.insert('','end',values=(path.name+('/' if directory else ''),pretty,dt.datetime.fromtimestamp(modified).strftime('%Y-%m-%d %H:%M')))
+            self._record_paths[ident]=path
+        count=len(self._record_paths)
+        self.record_count.configure(text=self.tr('目录不可用','Unavailable') if self._records_error else self.tr(f'{count} 项',f'{count} items'))
     def open_progress_item(self):
-        tree=getattr(self,'progress_tree',None)
-        if tree is None: return
-        picked=tree.selection()
-        if not picked: return
-        tags=tree.item(picked[0],'tags')
-        if tags: self.open_path(tags[0])
+        picked=self.progress_tree.selection()
+        if picked:
+            path=self._record_paths.get(picked[0])
+            if path is not None and path.parent==self.active_records(): self.open_path(path)
+    def use_progress(self,value):
+        if self.busy: return
+        path=records_folder(value,self.files_root)
+        config=dict(self.config,progress=str(path)); atomic(self.configfile,config)
+        self.config=config; self.progress.set(str(path)); self.record_filter.set('')
+        self.status.set(self.tr('已选择本地记录文件夹。','Local records folder selected.'))
+        self.refresh_progress_files()
     def choose_progress(self):
-        if not self.require_login(): return
-        value=self.fd.askdirectory(initialdir=self.progress.get())
-        if value:
-            no_links(value); self.config['progress']=value; self.progress.set(value); atomic(self.configfile,self.config)
-            self.refresh_progress_files()
+        if self.busy: return
+        try: initial=self.active_records()
+        except (ValueError,OSError): initial=self.mat_local
+        value=self.fd.askdirectory(initialdir=str(initial),mustexist=True,parent=self.root)
+        if value: self.use_progress(value)
     def new_document(self):
-        if not self.require_login(): return
+        if self.busy: return
+        folder=self.active_records()
         project=self.ask.askstring(self.tr('新建文档','New Document'),self.tr('项目名称','Project name'),parent=self.root)
-        if project:
-            title=str(dt.date.today())+' '+project
-            self.mat_local.mkdir(parents=True,exist_ok=True)
-            target=docx(str(self.mat_local),project,'',title,direct=True)
-            self.refresh_progress_files(); self.open_path(target)
+        if project is None: return
+        project=project.strip()
+        if not project or re.search(r'[\x00-\x1f]',project):
+            self.mb.showinfo('SRPRecorder2027',self.tr('请输入有效的项目名称。','Enter a valid project name.'),parent=self.root)
+            return
+        if folder!=self.active_records(): return
+        title=str(dt.date.today())+' '+project
+        target=docx(str(folder),project,'',title,direct=True)
+        self.record_filter.set(''); self.refresh_progress_files()
+        for ident,path in self._record_paths.items():
+            if path==Path(target):
+                self.progress_tree.selection_set(ident); self.progress_tree.see(ident); break
+        self.status.set(self.tr('已在本机创建：','Created locally: ')+Path(target).name)
+        self.open_path(target)
     def build_sync(self):
         p=self.tabs[4]
         self.sync_actions=[]
         def action(parent,zh,en,command,primary=False):
             button=self.button(parent,zh,en,command,primary=primary); self.sync_actions.append(button)
-        self.ttk.Label(p,text=self.tr('已绑定仓库：','Bound repository: ')+DEFAULT_REPO+' · main',font=('',11,'bold')).pack(anchor='w')
-        self.ttk.Label(p,text=self.tr('登录后在下方直接操作，无需填写任何配置。','Sign in first; no configuration needed below.'),foreground='#c47a2a').pack(anchor='w',pady=(4,10))
+        self.sync_header=self.ttk.Label(p,text='',font=('',11,'bold'),width=1)
+        self.sync_header.pack(fill='x',pady=(0,4))
         # 与 Windows 一致：按用途分三组，每组一句话说明文件去向。
         def group(zh,en,note_zh,note_en):
-            frame=self.ttk.LabelFrame(p,text=self.tr(zh,en),padding=(12,4,12,8)); frame.pack(fill='x',pady=(0,10))
+            frame=self.ttk.LabelFrame(p,text=self.tr(zh,en),style='Section.TLabelframe',padding=(10,2,10,3)); frame.pack(fill='x',pady=(0,6))
             self.wrapped_label(frame,self.tr(note_zh,note_en),foreground='#5e697a')
             return self.flow_bar(frame,pady=(2,0))
-        downloads=group('从团队获取','Get from the team','下载到本机查看，不会改动团队资料；公共资料下载后永久保存。','Downloads to this computer without changing team data; public files are kept permanently.')
+        downloads=group('从团队获取','Get from the team','下载到本机，不会改动团队资料。公共资料长期保留。','Downloads stay local. Public files are kept permanently.')
         action(downloads,'从 GitHub 下载他人内容','Download Team Files',self.pull_others)
         action(downloads,'从 GitHub 下载默认资料库','Download Default Library',self.pull_default)
         action(downloads,'下载公共资料库','Download public library',self.pull_public)
-        uploads=group('分享我的资料','Share my files','上传到团队区你自己的文件夹；“上传至公共资料库”供全员下载，上传后不可撤销。每个文件最大 50 MiB。',
-                      'Uploads to your own team folder; Upload to public library shares with everyone and cannot be undone. Up to 50 MiB per file.')
+        uploads=group('分享我的资料','Share my files','每个文件最多 50 MiB。公共资料全员可见，上传不可撤销。',
+                      '50 MiB per file. Public uploads are visible to everyone and cannot be undone.')
         action(uploads,'上传参考资料','Upload References',self.upload_references,primary=True)
         action(uploads,'上传本地记录','Upload Local Records',self.upload_progress,primary=True)
         # 不可撤销的公共上传保持次要样式，避免误点（与 Windows 一致）。
         action(uploads,'上传至公共资料库','Upload to public library',self.upload_public)
-        removals=group('管理我的上传','Manage my uploads','撤除只影响你自己上传的参考资料；公共资料库中的文件不能撤除。','Removal affects only references you uploaded; files in the public library cannot be removed.')
+        removals=group('管理我的上传','Manage my uploads','只从团队区撤除自己的参考资料，本机原件不变。','Only your uploaded references can be removed. Local files are kept.')
         action(removals,'撤除我上传的参考资料','Remove My Uploaded References',self.remove_my_references)
     def save_sync(self):
         api,config=self.api()
@@ -1661,7 +1777,7 @@ class Client:
         parent=(self.root.winfo_rootx(),self.root.winfo_rooty(),self.root.winfo_width(),self.root.winfo_height())
         width,height,left,top=dialog_geometry(width,height,screen,parent)
         win.geometry(f'{width}x{height}{left:+d}{top:+d}')
-        win.minsize(min(360,width),min(220,height)); win.transient(self.root)
+        win.minsize(min(420,width),min(290,height)); win.transient(self.root)
     def pick(self, title, hint, items, extra_files=False, labels=None):
         """先预览、再勾选：返回选中的条目（空列表表示取消）。"""
         result = {'picked': []}
@@ -1669,17 +1785,23 @@ class Client:
         win.transient(self.root); win.grab_set()
         self.wrapped_label(win,hint,pack_options={'padx':12,'pady':8})
         body = self.ttk.Frame(win)
-        box = self.tk.Listbox(body, selectmode='extended', height=18)
+        box = self.tk.Listbox(body, selectmode='multiple', exportselection=False, height=16)
         sb = self.ttk.Scrollbar(body, orient='vertical', command=box.yview)
-        box.configure(yscrollcommand=sb.set); box.pack(side='left', fill='both', expand=True); sb.pack(side='right', fill='y')
+        horizontal=self.ttk.Scrollbar(body,orient='horizontal',command=box.xview)
+        box.configure(yscrollcommand=sb.set,xscrollcommand=horizontal.set)
+        horizontal.pack(side='bottom',fill='x'); sb.pack(side='right',fill='y'); box.pack(fill='both',expand=True)
         rows = list(items)
-        for row in rows: box.insert('end', (labels or {}).get(row,row))
-        box.selection_set(0, 'end')
+        def display(row):
+            return (labels or {}).get(row,(Path(row).name+'  ·  '+str(Path(row).parent)) if extra_files else row)
+        for row in rows: box.insert('end',display(row))
+        if not extra_files: box.selection_set(0,'end')
+        win.bind('<Escape>',lambda _:win.destroy())
         bar = self.bottom_bar(win,flow=True,padx=12,pady=8)
         def add_files():
             for path in self.fd.askopenfilenames(parent=win):
-                if path in rows: continue
-                rows.append(path); box.insert('end', path); box.selection_set('end')
+                if path not in rows:
+                    rows.append(path); box.insert('end',display(path))
+                index=rows.index(path); box.selection_set(index); box.see(index)
         def ok():
             result['picked'] = [rows[i] for i in box.curselection()]; win.destroy()
         if extra_files: self.button(bar,'添加文件','Add files',add_files)
@@ -1757,7 +1879,7 @@ class Client:
     def upload_public(self):
         """上传至公共资料库：全员可下载，不可撤销；远端已有同名文件时拒绝（不覆盖）。"""
         if not self.require_login(): return
-        candidates=[str(p) for p in sorted(upload_files(self.reference_dir))] if self.reference_dir.is_dir() else []
+        candidates=[str(p) for p in sorted(candidate_files(self.reference_dir))] if self.reference_dir.is_dir() else []
         picked=self.pick(self.tr('上传至公共资料库','Upload to public library'),
             self.tr('默认列出 Reference 里的文件，也可“添加文件”。上传后全员可下载，且不能撤除或覆盖。','Lists Reference by default. Uploaded files are shared with everyone and cannot be removed or replaced.'),
             candidates,extra_files=True)
@@ -1786,19 +1908,10 @@ class Client:
         self.run(work,lambda count:self.finish(api,config,self.tr('团队参考资料下载完成：','Team reference downloads completed: ')+str(count)))
     def upload_progress(self):
         if not self.require_login(): return
-        folder=self.progress.get()
-        if not folder:
-            self.status.set(self.tr('请先选择本地进度文件夹。','Choose the local progress folder first.')); return
-        chosen=no_links(folder)
-        protected=no_links(self.files_root)
-        if chosen==protected or chosen in protected.parents:
-            raise ValueError('Choose a dedicated progress folder, not the application folder or its parents')
-        root=self.mat_local
-        local=upload_files(root)
-        if not local:
-            root=Path(folder); local=upload_files(root)
-        picked=self.pick(self.tr('上传本地进度','Upload progress'),
-            self.tr('勾选要上传的文件；未勾选的不上传。','Check the files to upload; unchecked files are not sent.'),
+        root=self.active_records()
+        local=list(candidate_files(root))
+        picked=self.pick(self.tr('上传本地记录','Upload Local Records'),
+            self.tr('点选要上传的文件。默认不选；可以从其他文件夹添加。','Select files to upload. Nothing is selected by default. You can also add files.'),
             [str(p) for p in local],extra_files=True)
         if not picked: return
         api,config=self.api()
@@ -1813,7 +1926,7 @@ class Client:
         if not self.require_login(): return
         login=self.session_login or self.login
         candidates=[]
-        if self.reference_dir.is_dir(): candidates=[str(p) for p in sorted(upload_files(self.reference_dir))]
+        if self.reference_dir.is_dir(): candidates=[str(p) for p in sorted(candidate_files(self.reference_dir))]
         picked=self.pick(self.tr('上传参考资料','Upload references'),
             self.tr('勾选要上传的文件，也可以用“添加文件”从别处挑选。','Check the files to upload, or add more from elsewhere.'),candidates,extra_files=True)
         if not picked: return
@@ -1840,16 +1953,16 @@ class Client:
         self.fit_dialog(win,560,420); win.transient(self.root); win.grab_set()
         # 换行宽度随弹窗宽度变化；固定 520 会在最小尺寸（约 360 宽）时截断提示文字。
         self.wrapped_label(win,self.tr('选择要从团队区永久删除的参考资料（其他人将无法再下载）：','Select uploaded references to remove permanently from the team area:'),pack_options={'padx':12,'pady':8})
-        box=self.tk.Listbox(win,selectmode='extended',height=12); box.pack(fill='both',expand=True,padx=12)
+        box=self.tk.Listbox(win,selectmode='multiple',exportselection=False,height=12); box.pack(fill='both',expand=True,padx=12)
         for name in names: box.insert('end',name)
         bar=self.bottom_bar(win,pady=8)
         def confirm():
             picked=[box.get(i) for i in box.curselection()]
             if not picked: return
-            if not self.mb.askyesno('SRPRecorder2027',self.tr('将从团队区永久删除 %d 个参考资料。继续？' % len(picked),'Permanently remove %d uploaded reference(s)?' % len(picked)),parent=win): return
+            if not self.mb.askyesno('SRPRecorder2027',self.tr('将从团队区永久删除 %d 个参考资料。本机文件保留，继续？' % len(picked),'Remove %d uploaded reference(s)? Your local files will be kept.' % len(picked)),parent=win): return
             win.destroy()
             def work():
-                count=self.channels(api).remove_references(picked,self.personal_folder(login))
+                count=self.channels(api).remove_references(picked)
                 self.log_activity(api,login,'撤除参考资料 / Remove references',str(count)+' 个文件 / files: '+'、'.join(picked))
                 return count
             self.run(work,lambda count:self.finish(api,config,self.tr('已撤除 %d 个参考资料。' % count,'Removed %d uploaded reference(s).' % count)))
@@ -1872,7 +1985,7 @@ class Client:
             self.button(bar,'恢复默认','Restore Default',self.default_help)]
         self.login_actions+=self.help_actions
         body=self.ttk.Frame(panel); body.pack(fill='both',expand=True)
-        self.help_text=self.tk.Text(body,wrap='word',padx=16,pady=16)
+        self.help_text=self.tk.Text(body,wrap='word',padx=16,pady=16,undo=True,spacing3=2)
         scroll=self.ttk.Scrollbar(body,orient='vertical',command=self.help_text.yview)
         self.help_text.configure(yscrollcommand=scroll.set)
         scroll.pack(side='right',fill='y'); self.help_text.pack(side='left',fill='both',expand=True)
@@ -1882,9 +1995,12 @@ class Client:
         zh=HELP_TEXT
         en=HELP_TEXT
         self._help_zh=zh; self._help_en=en
-        draft=self.home/'help_local.md'
+        draft=self.help_file()
         content=help_newlines(draft.read_text(encoding='utf-8-sig')) if draft.exists() else (en if self.en else zh)
         text.insert('1.0',content); text.edit_modified(False)
+        # Older installs did not store a dirty flag, so treat their local
+        # text conservatively as a draft rather than overwriting it silently.
+        self.help_dirty=draft.exists() and bool(self.config.get(self.draft_key(),True))
 
     def help_modified(self,event=None):
         try:
@@ -1946,15 +2062,24 @@ class Client:
             self.run(lambda:self.update_job(lambda:download_update(rel,asset)),done2)
         self.run(lambda:self.update_job(release_info),done)
     def save_help_draft(self):
-        target=self.home/'help_local.md'; content=self.help_text.get('1.0','end-1c')
-        temporary=target.with_suffix('.md.tmp'); temporary.write_text(content,encoding='utf-8')
-        if target.exists(): shutil.copy2(target,str(target)+'.bak')
-        os.replace(temporary,target)
+        target=self.help_file(); content=self.help_text.get('1.0','end-1c')
+        temporary=target.with_suffix('.md.'+uuid.uuid4().hex+'.tmp')
+        try:
+            temporary.write_text(content,encoding='utf-8')
+            if target.exists(): shutil.copy2(target,str(target)+'.bak')
+            os.replace(temporary,target)
+        finally:
+            if temporary.exists(): temporary.unlink()
+        if hasattr(self,'config'):
+            self.config[self.draft_key()]=self.help_dirty
+            atomic(self.configfile,self.config)
     def default_help(self):
         if not self.require_login(): return
         if not self.mb.askyesno('SRPRecorder2027',self.tr('恢复默认会替换当前草稿，继续？','Replace the current draft with built-in help?'),parent=self.root): return
+        if self.help_dirty: self.save_help_draft()
         self.set_help_text(self.default_help_text())
         self.help_dirty=True
+        self.save_help_draft()
     def set_help_text(self,text):
         self.help_text.configure(state='normal')
         # Windows 客户端上传的 help.md 用 CRLF；统一成 LF，避免 Tk 中残留回车符。
@@ -1979,15 +2104,16 @@ class Client:
             api.request('PUT',endpoint,body)
             return len(text)
         def done(_):
-            self.save_help_draft(); self.help_dirty=False
+            self.help_dirty=self.help_text.get('1.0','end-1c')!=text
+            self.save_help_draft()
             self.finish(api,config,self.tr('使用说明已上传，所有成员登录后都能读到。','Help uploaded for every member.'))
         self.run(work,done)
     def load_help(self,quiet=False):
-        api,config=self.api()
         before=self.help_text.get('1.0','end-1c')
         if self.help_dirty and not quiet:
             if not self.mb.askyesno('SRPRecorder2027',self.tr('读取云端将替换当前草稿，继续？','Replace the current draft with cloud help?'),parent=self.root): return
         elif self.help_dirty: return
+        api,config=self.api()
         def work():
             endpoint=api.endpoint('help/help.md')+'?ref='+urllib.parse.quote(api.branch,safe='')
             try: return api.request('GET',endpoint,raw=True)
@@ -2000,6 +2126,7 @@ class Client:
                 if not quiet: self.mb.showinfo('SRPRecorder2027',self.tr('云端还没有上传过使用说明。','No uploaded help yet.'),parent=self.root)
                 return
             if self.help_text.get('1.0','end-1c')!=before: return
+            if self.help_dirty: self.save_help_draft()
             self.set_help_text(text)
             self.save_help_draft()
             self.status.set(self.tr('已读取云端使用说明。','Help loaded from GitHub.'))

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Drawing;
 using System.Threading.Tasks;
 using System.Windows.Forms;
@@ -24,7 +24,9 @@ namespace SRLogbook
             MinimizeBox = false;
             ShowInTaskbar = false;
             label = new Label();
-            label.Text = Lang.T("正在下载 " + rel.tag_name + " …");
+            label.Text = (Lang.En ? "Downloading " : "正在下载 ") + rel.tag_name + " …";
+            label.UseMnemonic = false;
+            label.AutoEllipsis = true;
             label.SetBounds(Ui.S(20), Ui.S(18), Ui.S(430), Ui.S(40));
             label.Font = Theme.F(9.5f);
             label.ForeColor = Theme.TextMain;
@@ -33,7 +35,13 @@ namespace SRLogbook
             bar.SetBounds(Ui.S(20), Ui.S(70), Ui.S(430), Ui.S(22));
             bar.Minimum = 0; bar.Maximum = 100;
             Controls.Add(bar);
-            Shown += async delegate { await Run(); };
+            Action arrange = delegate
+            {
+                int available = Math.Max(1, ClientSize.Width - Ui.S(40));
+                label.Width = bar.Width = available;
+            };
+            Resize += delegate { arrange(); };
+            Shown += async delegate { arrange(); await Run(); };
         }
 
         private async Task Run()

@@ -1,11 +1,155 @@
-name: SRPRecorder release staging
+name: Build 0.2.16 packages
 on:
+  workflow_dispatch:
   push:
-    tags: ['srp-disabled-staging-only']
+    branches: [main, srp-v0.2.16]
 permissions:
   contents: read
 jobs:
-  guard:
-    runs-on: ubuntu-latest
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 15
     steps:
-      - run: exit 1
+      - uses: actions/checkout@v4
+      - name: Test and package Windows
+        shell: pwsh
+        run: |
+          ./test-local.ps1 -TestDirectory "$env:RUNNER_TEMP/offline-tests"
+          ./tools/test-windows-layout.ps1 -TestDirectory "$env:RUNNER_TEMP/layout-audit"
+          ./package-local.ps1 -Destination "$env:RUNNER_TEMP/package-0216"
+          $package = "$env:RUNNER_TEMP/package-0216/SRCRec"
+          if ((Get-Item "$package/SRPRecorder2027.exe").VersionInfo.FileVersion -ne '0.2.16.0') { throw 'Incorrect application version' }
+          if ((Get-Item "$package/卸载SRPRecorder2027.exe").VersionInfo.FileVersion -ne '0.2.16.0') { throw 'Incorrect uninstaller version' }
+          $unexpected = Get-ChildItem $package -Recurse -File | Where-Object { $_.Extension -in '.pdf','.docx','.json' }
+          if ($unexpected) { throw 'Private data entered the public package' }
+          Copy-Item "$env:RUNNER_TEMP/package-0216/research-progress-recorder-0.2.16-Windows.zip" .
+      - uses: actions/upload-artifact@v4
+        with:
+          name: windows-0.2.16
+          path: research-progress-recorder-0.2.16-Windows.zip
+          if-no-files-found: error
+  macos:
+    timeout-minutes: 25
+    runs-on: macos-15
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.12'
+      - name: Test file channels and macOS GUI
+        run: |
+          python -m unittest test_mac_client.py test_file_channels.py -v
+          python mac-client.py --smoke-test
+          bash -n 卸载工具/uninstall-macos.command
+          python - <<'PY'
+          import importlib.util, pathlib
+          spec=importlib.util.spec_from_file_location('recorder','mac-client.py')
+          module=importlib.util.module_from_spec(spec); spec.loader.exec_module(module)
+          pathlib.Path('update-helper.sh').write_text(module.UPDATE_SCRIPT)
+          PY
+          bash -n update-helper.sh
+      - name: Verify real native layouts
+        run: |
+          python -m pip install pillow pyobjc-framework-Quartz
+          python tools/capture_macos_ui.py --output ui-captures --label release-0.2.16 --strict
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: macos-ui-arm64-0.2.16
+          path: ui-captures/
+          if-no-files-found: warn
+      - name: Build and verify app
+        run: |
+          python -m pip install pyinstaller==6.22.3
+          python -m PyInstaller --noconfirm --clean --windowed --name ResearchProgressRecorder --osx-bundle-identifier org.syncresearch.recorder mac-client.py
+          app=dist/ResearchProgressRecorder.app
+          plutil -replace CFBundleShortVersionString -string 0.2.16 "$app/Contents/Info.plist"
+          plutil -insert CFBundleVersion -string 0.2.16 "$app/Contents/Info.plist"
+          codesign --force --deep --sign - "$app"
+          "$app/Contents/MacOS/ResearchProgressRecorder" --smoke-test
+          codesign --verify --deep --strict --verbose=2 "$app"
+          test "$(uname -m)" = arm64
+          test "$(lipo -archs "$app/Contents/MacOS/ResearchProgressRecorder")" = arm64
+          "$app/Contents/MacOS/ResearchProgressRecorder" --verify-update-runtime "$PWD/update-runtime.json"
+          python - <<'PY'
+          import json
+          from pathlib import Path
+          result=json.loads(Path('update-runtime.json').read_text())
+          assert result['version']=='0.2.16' and result['tls_verified'] and result['checksum_download'], result
+          assert result['install_mode']=='unnotarized-build', result
+          print(result)
+          PY
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: update-runtime-arm64-0.2.16
+          path: update-runtime.json
+          if-no-files-found: warn
+      - name: Create and verify DMG
+        run: |
+          mkdir dmg-root
+          ditto dist/ResearchProgressRecorder.app dmg-root/ResearchProgressRecorder.app
+          ln -s /Applications dmg-root/Applications
+          cp README.md 使用说明.md 使用说明-EN.md dmg-root/
+          cp 卸载工具/uninstall-macos.command dmg-root/uninstall-macos.command
+          chmod +x dmg-root/uninstall-macos.command
+          image=research-progress-recorder-0.2.16-macOS-arm64.dmg
+          hdiutil create -volname 'Research Progress Recorder 0.2.16' -srcfolder dmg-root -format UDZO -fs HFS+ "$image"
+          hdiutil verify "$image"
+          mount="$RUNNER_TEMP/verify-dmg"
+          mkdir "$mount"
+          hdiutil attach -readonly -nobrowse -mountpoint "$mount" "$image"
+          trap 'hdiutil detach "$mount"' EXIT
+          codesign --verify --deep --strict --verbose=2 "$mount/ResearchProgressRecorder.app"
+          "$mount/ResearchProgressRecorder.app/Contents/MacOS/ResearchProgressRecorder" --smoke-test
+          test -x "$mount/uninstall-macos.command"
+          test "$(/usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$mount/ResearchProgressRecorder.app/Contents/Info.plist")" = '0.2.16'
+          shasum -a 256 "$image"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: macos-arm64-0.2.16
+          path: research-progress-recorder-0.2.16-macOS-arm64.dmg
+          if-no-files-found: error
+
+  publish:
+    if: github.ref == 'refs/heads/main' && github.repository == 'bacoyc0928-art/research-progress-recorder'
+    needs: [windows, macos]
+    runs-on: ubuntu-latest
+    concurrency:
+      group: srp-publish-v0.2.16
+      cancel-in-progress: false
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/download-artifact@v4
+        with:
+          path: release-assets/staged
+      - name: Publish both verified builds together
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag=v0.2.16
+          win=research-progress-recorder-0.2.16-Windows.zip
+          mac=research-progress-recorder-0.2.16-macOS-arm64.dmg
+          cp "release-assets/staged/windows-0.2.16/$win" release-assets/
+          cp "release-assets/staged/macos-arm64-0.2.16/$mac" release-assets/
+          (cd release-assets; sha256sum "$win" "$mac" > SHA256SUMS.txt)
+          if gh release view "$tag" --json isDraft,targetCommitish --jq '.isDraft, .targetCommitish' > draft-state.txt 2>/dev/null; then
+            if [ "$(sed -n '1p' draft-state.txt)" = false ]; then
+              echo 'This version is already published; leaving it unchanged.'
+              exit 0
+            fi
+            test "$(sed -n '2p' draft-state.txt)" = "$GITHUB_SHA"
+          else
+            if git ls-remote --exit-code --tags origin "refs/tags/$tag"; then
+              echo 'Refusing to repurpose an existing tag' >&2; exit 1
+            else
+              test "$?" = 2
+            fi
+            gh release create "$tag" --target "$GITHUB_SHA" --draft --title 'SRPRecorder2027 0.2.16' --notes-file RELEASE_NOTES.md
+          fi
+          gh release upload "$tag" --clobber "release-assets/$win" "release-assets/$mac" release-assets/SHA256SUMS.txt
+          gh release edit "$tag" --draft=false --latest
+        env:
+          GH_TOKEN: ${{ github.token }}

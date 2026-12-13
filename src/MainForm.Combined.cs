@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -30,33 +30,34 @@ namespace SRLogbook
 
         private void ShowResearchEntry(Entry entry) { SetPage(3); }
 
-        private string ProgressConfigPath() { return Path.Combine(appDir, "progress.json"); }
+        private Label workingNote;
+        private Button chooseWorkButton, newWorkButton, openWorkButton;
+        private string localSessionFolder;
 
         private string LoadProgressFolder()
         {
             try
             {
-                if (File.Exists(ProgressConfigPath()))
-                {
-                    JavaScriptSerializer ser = new JavaScriptSerializer();
-                    Dictionary<string, object> d = ser.Deserialize<Dictionary<string, object>>(File.ReadAllText(ProgressConfigPath(), System.Text.Encoding.UTF8));
-                    if (d != null && d.ContainsKey("folder")) return Convert.ToString(d["folder"]);
-                }
+                return Program.LocalOnly ? WorkingFiles.Folder(appDir, localSessionFolder) : WorkingFiles.Read(appDir);
             }
-            catch { }
-            return AppPaths.PersonalProgress(appDir);
+            catch { return ""; } // A missing/invalid configuration must not silently redirect uploads.
         }
 
-        private void SaveProgressFolder(string f)
+        private void ShowWorkingFolderState(string folder, string error)
         {
-            try
+            bool available = string.IsNullOrEmpty(error) && Directory.Exists(folder);
+            if (newWorkButton != null) newWorkButton.Enabled = available;
+            if (openWorkButton != null) openWorkButton.Enabled = available;
+            if (btnOpenWorkspaceHeader != null) btnOpenWorkspaceHeader.Enabled = available;
+            if (txtProgPath != null) txtProgPath.Text = folder ?? "";
+            if (workingNote != null)
             {
-                JavaScriptSerializer ser = new JavaScriptSerializer();
-                Dictionary<string, object> d = new Dictionary<string, object>();
-                d["folder"] = f;
-                SyncData.WriteAtomic(ProgressConfigPath(), ser.Serialize(d));
+                workingNote.Text = available
+                    ? Lang.T("切换文件夹不会移动已有文件。 / Changing folders never moves files.")
+                    : Lang.T("文件夹不可用，请重新选择。 / Folder unavailable. Choose another folder.");
+                workingNote.ForeColor = available ? Theme.Accent : Theme.Warm;
             }
-            catch { }
+            if (!string.IsNullOrEmpty(error)) Log(error);
         }
 
         private Panel BuildLocalProgressPage()
@@ -81,7 +82,9 @@ namespace SRLogbook
             card.Controls.Add(h);
 
             Label hint = new Label();
-            hint.Text = "新文档与列表使用 Mat_Local；所选文件夹是上传时的备用来源。 / Documents and list use Mat_Local; the selected folder is an upload fallback.";
+            hint.Text = Program.LocalOnly
+                ? "本机模式仅在此文件夹新建和浏览文档。 / Create and browse documents locally in this folder."
+                : "新建、浏览和上传都使用此文件夹。 / Create, browse and upload from this folder.";
             hint.Font = Theme.F(8.8f);
             hint.ForeColor = Theme.TextMuted;
             hint.BackColor = Color.White;
@@ -91,6 +94,13 @@ namespace SRLogbook
             txtProgPath = new TextBox();
             txtProgPath.ReadOnly = true;
             txtProgPath.Font = Theme.F(9.5f);
+            txtProgPath.BorderStyle = BorderStyle.FixedSingle;
+            txtProgPath.TextChanged += delegate
+            {
+                // Keep the selected directory, not merely its drive and user name, in view.
+                txtProgPath.SelectionStart = txtProgPath.TextLength;
+                if (txtProgPath.IsHandleCreated) txtProgPath.ScrollToCaret();
+            };
             txtProgPath.SetBounds(Ui.S(24), Ui.S(84), Ui.S(620), Ui.S(30));
             card.Controls.Add(txtProgPath);
 
@@ -138,19 +148,20 @@ namespace SRLogbook
             card.Controls.Add(bOpen);
 
             Label note = new Label();
-            note.Text = "新建文档保存在 Mat_Local（工作资料文件夹） / New documents are saved to Mat_Local.";
+            note.Text = "切换文件夹不会移动已有文件。 / Changing folders never moves files.";
             note.Font = Theme.F(8.2f);
             note.ForeColor = Theme.Accent;
             note.BackColor = Color.White;
             note.SetBounds(Ui.S(24), Ui.S(172), Ui.S(800), Ui.S(20));
             card.Controls.Add(note);
+            workingNote = note; chooseWorkButton = bChoose; newWorkButton = bDoc; openWorkButton = bOpen;
 
-            AddWorkspaceCard(card, 24, "工作资料 / Working files", "Mat_Local",
-                "上传本地记录的默认来源 / default source for progress upload", AppPaths.MatLocal(appDir));
+            AddWorkspaceCard(card, 24, "工作资料 / Working files", "当前文件夹 / Current folder",
+                "打开上方所选文件夹 / Open selected folder", null);
             AddWorkspaceCard(card, 306, "个人参考资料 / My references", "Reference",
-                "上传参考资料的默认来源 / default source for references", AppPaths.ReferenceDir(appDir));
+                Program.LocalOnly ? "本机参考资料 / Local references" : "上传参考资料的默认来源 / Default reference source", AppPaths.ReferenceDir(appDir));
             AddWorkspaceCard(card, 588, "他人内容（临时） / Others (temp)", "Public_Temp",
-                "下载他人内容，退出即清空 / team downloads, cleared on exit", AppPaths.PublicTemp(appDir));
+                "下载他人内容，退出即清空 / Team downloads, cleared on exit", AppPaths.PublicTemp(appDir));
 
             Label fh = new Label();
             fh.Text = "工作资料文件 / Working files";
@@ -188,35 +199,79 @@ namespace SRLogbook
             card.Controls.Add(progList);
 
             page.AutoScroll = true;
-            Action layout = delegate
+            bool sizing = false;
+            layoutWorkingPanel = delegate
             {
-                // 与其他页一致铺满页面宽度（留 4px 防止触发横向滚动条）。
-                card.Width = Math.Max(Ui.S(320), page.ClientSize.Width - Ui.S(4));
-                card.Height = Math.Max(Ui.S(460), page.ClientSize.Height - Ui.S(2));
-                int contentWidth = Math.Max(Ui.S(260), card.Width - Ui.S(48));
-                hint.Width = note.Width = contentWidth;
-                hint.AutoEllipsis = true; note.AutoEllipsis = true;
-                bChoose.Left = card.Width - Ui.S(24) - bChoose.Width;
-                txtProgPath.Width = Math.Max(Ui.S(60), bChoose.Left - txtProgPath.Left - Ui.S(12));
-                bDoc.Width = Math.Min(Ui.S(220), (contentWidth - Ui.S(14)) / 2);
-                // 两个同级操作按钮等宽，不再让“打开工作资料”横跨整行。
-                bOpen.Left = bDoc.Right + Ui.S(14); bOpen.Width = bDoc.Width;
-                int index = 0, gap = Ui.S(10), tileWidth = (contentWidth - gap * 2) / 3;
-                foreach (Control child in card.Controls)
+                if (sizing || !uiReady) return;
+                sizing = true;
+                try
                 {
-                    if (!(child is Panel)) continue;
-                    child.SetBounds(Ui.S(24) + index * (tileWidth + gap), Ui.S(196), tileWidth, Ui.S(104)); index++;
-                    foreach (Control label in child.Controls) label.Width = Math.Max(1, tileWidth - Ui.S(28));
+                    for (int pass = 0; pass < 3; pass++)
+                    {
+                        int width = page.ClientSize.Width;
+                        bool small = width < Dip(650) || page.ClientSize.Height < Dip(500);
+                        int pad = Dip(small ? 12 : 20), gap = Dip(8), row = Dip(small ? 32 : 35);
+                        int cw = Math.Max(1, width - 2 - pad * 2);
+                        FitLabel(h, pad, pad, cw, Dip(28));
+                        FitLabel(hint, pad, h.Bottom + Dip(2), cw, WrappedHeight(hint, cw, 21));
+                        int y = hint.Bottom + Dip(8);
+                        int chooseW = Math.Min(cw / 2, MinimumButton(bChoose, 112));
+                        Place(bChoose, pad + cw - chooseW, y, chooseW, row);
+                        txtProgPath.SetBounds(pad, y, Math.Max(1, cw - chooseW - gap), row);
+                        txtProgPath.Top += Math.Max(0, (row - txtProgPath.Height) / 2);
+                        txtProgPath.BackColor = Theme.Bg;
+                        txtProgPath.ForeColor = Theme.TextMain;
+                        txtProgPath.AccessibleName = Lang.En ? "Working folder" : "工作文件夹";
+                        y = bChoose.Bottom + gap;
+                        int buttonW = Math.Min((cw - gap) / 2, Math.Max(MinimumButton(bOpen, 154), MinimumButton(bDoc, 154)));
+                        Place(bDoc, pad, y, buttonW, row);
+                        Place(bOpen, bDoc.Right + gap, y, buttonW, row);
+                        if (cw - 2 * buttonW - 3 * gap >= Dip(232))
+                        {
+                            int textW = cw - 2 * buttonW - 3 * gap;
+                            FitLabel(note, bOpen.Right + 2 * gap, y, textW, WrappedHeight(note, textW, small ? 32 : 35));
+                        }
+                        else FitLabel(note, pad, bOpen.Bottom + Dip(3), cw, WrappedHeight(note, cw, 21));
+                        y = Math.Max(bOpen.Bottom, note.Bottom) + Dip(12);
+                        int tileW = (cw - gap * 2) / 3;
+                        int tilePad = Dip(small ? 9 : 12);
+                        int labelW = Math.Max(1, tileW - 2 * tilePad);
+                        int descriptionH = Dip(32);
+                        foreach (Control child in card.Controls)
+                            if (child is Panel) descriptionH = Math.Max(descriptionH, WrappedHeight((Label)child.Controls[2], labelW, 32));
+                        int tileH = Dip(56) + descriptionH;
+                        int i = 0;
+                        foreach (Control tile in card.Controls)
+                        {
+                            if (!(tile is Panel)) continue;
+                            tile.SetBounds(pad + i * (tileW + gap), y, tileW, tileH); i++;
+                            // Each row ends exactly where the next starts. Rounding a
+                            // position and its height independently overlaps by a pixel
+                            // at fractional scale factors such as 125% and 150%.
+                            int first = Dip(7), second = Dip(29), third = Dip(47);
+                            FitLabel((Label)tile.Controls[0], tilePad, first, labelW, second - first);
+                            FitLabel((Label)tile.Controls[1], tilePad, second, labelW, third - second);
+                            FitLabel((Label)tile.Controls[2], tilePad, third, labelW, descriptionH);
+                        }
+                        y += tileH + Dip(12);
+                        int refreshW = Math.Min(cw / 2, MinimumButton(bRefresh, 88));
+                        Place(bRefresh, pad + cw - refreshW, y, refreshW, Dip(31));
+                        FitLabel(fh, pad, y, cw - refreshW - gap, Dip(31));
+                        int listTop = bRefresh.Bottom + gap;
+                        FitCard(page, card, listTop + Dip(104) + pad);
+                        progList.SetBounds(pad, listTop, cw, Math.Max(1, card.Height - listTop - pad));
+                        int columns = Math.Max(1, progList.ClientSize.Width - Dip(6));
+                        progList.Columns[1].Width = Math.Min(Dip(112), columns / 6);
+                        progList.Columns[2].Width = Math.Min(Dip(185), columns / 3);
+                        progList.Columns[0].Width = Math.Max(1, columns - progList.Columns[1].Width - progList.Columns[2].Width);
+                        if (width == page.ClientSize.Width) break;
+                    }
                 }
-                bRefresh.Left = card.Width - Ui.S(24) - bRefresh.Width;
-                progList.Width = contentWidth;
-                progList.Height = Math.Max(Ui.S(80), card.Height - progList.Top - Ui.S(20));
-                progList.Columns[0].Width = Math.Max(Ui.S(100), contentWidth / 2);
-                progList.Columns[1].Width = contentWidth / 6;
-                progList.Columns[2].Width = Math.Max(Ui.S(100), contentWidth - progList.Columns[0].Width - progList.Columns[1].Width - Ui.S(8));
+                finally { sizing = false; }
             };
-            page.Resize += delegate { layout(); };
-            page.VisibleChanged += delegate { if (page.Visible) layout(); };
+            page.Resize += delegate { layoutWorkingPanel(); };
+            note.TextChanged += delegate { if (page.Visible) layoutWorkingPanel(); };
+            page.VisibleChanged += delegate { if (page.Visible) layoutWorkingPanel(); };
             return page;
         }
 
@@ -253,7 +308,7 @@ namespace SRLogbook
             d.BackColor = p.BackColor;
             d.SetBounds(Ui.S(14), Ui.S(52), Ui.S(244), Ui.S(42));
             p.Controls.Add(d);
-            EventHandler open = delegate { OpenPath(path); };
+            EventHandler open = delegate { if (path == null) OpenProgressFolder(); else OpenPath(path); };
             p.Click += open; t.Click += open; r.Click += open; d.Click += open;
             parent.Controls.Add(p);
         }
@@ -262,36 +317,34 @@ namespace SRLogbook
         private void RefreshProgressFiles()
         {
             if (progList == null) return;
-            string folder = AppPaths.MatLocal(appDir);
+            string folder = LoadProgressFolder();
+            string error = null;
             progList.BeginUpdate();
-            progList.Items.Clear();
-            if (!string.IsNullOrEmpty(folder) && Directory.Exists(folder))
+            try
             {
-                try
+                progList.Items.Clear();
+                if (!Directory.Exists(folder)) return;
+                FileTransfers.NoLinks(folder);
+                var rows = new List<FileSystemInfo>();
+                foreach (var entry in new DirectoryInfo(folder).EnumerateFileSystemInfos())
+                    if (WorkingFiles.Visible(entry)) rows.Add(entry);
+                rows.Sort(delegate(FileSystemInfo a, FileSystemInfo b) {
+                    int byType = (a is FileInfo).CompareTo(b is FileInfo);
+                    return byType != 0 ? byType : StringComparer.OrdinalIgnoreCase.Compare(a.Name, b.Name);
+                });
+                foreach (var entry in rows)
                 {
-                    foreach (string dir in Directory.GetDirectories(folder))
-                    {
-                        DirectoryInfo di = new DirectoryInfo(dir);
-                        ListViewItem item = new ListViewItem(di.Name + "\\");
-                        item.SubItems.Add("<文件夹 / folder>");
-                        item.SubItems.Add(di.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
-                        item.Tag = dir;
-                        item.ForeColor = Theme.Navy;
-                        progList.Items.Add(item);
-                    }
-                    foreach (string file in Directory.GetFiles(folder))
-                    {
-                        FileInfo fi = new FileInfo(file);
-                        ListViewItem item = new ListViewItem(fi.Name);
-                        item.SubItems.Add(Math.Max(1, fi.Length / 1024) + " KB");
-                        item.SubItems.Add(fi.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
-                        item.Tag = file;
-                        progList.Items.Add(item);
-                    }
+                    bool directory = entry is DirectoryInfo;
+                    var item = new ListViewItem(entry.Name + (directory ? "\\" : ""));
+                    item.SubItems.Add(directory ? Lang.T("文件夹 / Folder") : WorkingFiles.Size(((FileInfo)entry).Length));
+                    item.SubItems.Add(entry.LastWriteTime.ToString("yyyy-MM-dd HH:mm"));
+                    item.Tag = entry.FullName;
+                    if (directory) item.ForeColor = Theme.Navy;
+                    progList.Items.Add(item);
                 }
-                catch (Exception ex) { Log("读取进度文件夹失败 / Failed to list folder: " + ex.Message); }
             }
-            progList.EndUpdate();
+            catch (Exception ex) { error = ex.Message; }
+            finally { progList.EndUpdate(); ShowWorkingFolderState(folder, error); }
         }
 
         private void OpenProgressListItem()
@@ -306,33 +359,39 @@ namespace SRLogbook
 
         private void ChooseProgressFolder()
         {
-            if (!RequireLogin("本地记录")) return;
+            if (syncBusy) return;
             using (FolderBrowserDialog d = new FolderBrowserDialog())
             {
-                d.Description = "选择本地记录文件夹（所有内容都存放在这里）";
+                d.Description = Lang.T("选择工作文件夹（不会移动旧文件） / Choose a folder. Existing files will not move.");
                 string cur = LoadProgressFolder();
                 if (Directory.Exists(cur)) d.SelectedPath = cur;
                 if (d.ShowDialog(this) != DialogResult.OK) return;
-                try { Directory.CreateDirectory(d.SelectedPath); } catch { }
-                SaveProgressFolder(d.SelectedPath);
-                txtProgPath.Text = d.SelectedPath;
-                RefreshProgressFiles();
+                try
+                {
+                    if (Program.LocalOnly) localSessionFolder = WorkingFiles.Folder(appDir, d.SelectedPath);
+                    else WorkingFiles.Select(appDir, d.SelectedPath);
+                    RefreshProgressFiles();
+                }
+                catch (Exception ex) { Msg.Show(Lang.En ? "Folder unchanged: " + ex.Message : "未切换文件夹：" + ex.Message, "本地记录"); }
             }
         }
 
         private void CreateProgressDoc()
         {
-            if (!RequireLogin("本地记录")) return;
-            string folder = AppPaths.MatLocal(appDir);
-            Directory.CreateDirectory(folder);
+            string folder = LoadProgressFolder();
+            if (!Directory.Exists(folder)) { RefreshProgressFiles(); return; }
             string project = Prompt.Show(this, "新建文档", "项目名称", "本地记录");
-            if (string.IsNullOrEmpty(project)) return;
-            string title = DateTime.Now.ToString("yyyy-MM-dd") + " " + project;
+            if (string.IsNullOrWhiteSpace(project)) return;
+            string title = DateTime.Now.ToString("yyyy-MM-dd") + " " + project.Trim();
             try
             {
-                string path = LocalDocs.CreateDocxIn(folder, project, title);
+                FileTransfers.NoLinks(folder);
+                if (!Directory.Exists(folder)) throw new DirectoryNotFoundException(folder);
+                string path = LocalDocs.CreateDocxIn(folder, project.Trim(), title);
                 RefreshProgressFiles();
-                Msg.Show("文档已创建：" + path, "本地记录");
+                foreach (ListViewItem row in progList.Items)
+                    if (string.Equals(row.Tag as string, path, StringComparison.OrdinalIgnoreCase))
+                    { row.Selected = true; row.EnsureVisible(); break; }
                 OpenPath(path);
             }
             catch (Exception ex) { Msg.Show("创建失败：" + ex.Message, "本地记录"); }
@@ -340,8 +399,13 @@ namespace SRLogbook
 
         private void OpenProgressFolder()
         {
-            string folder = AppPaths.MatLocal(appDir);
+            string folder = LoadProgressFolder();
             if (Directory.Exists(folder)) OpenPath(folder);
+            else
+            {
+                RefreshProgressFiles();
+                Msg.Show("文件夹不可用，请重新选择。 / Folder unavailable. Choose another folder.", "本地记录");
+            }
         }
 
         /* ---------- 本地资料（选定文件夹作为参考） ---------- */

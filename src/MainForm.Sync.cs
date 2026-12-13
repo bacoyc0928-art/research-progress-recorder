@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.IO;
@@ -53,8 +53,8 @@ namespace SRLogbook
             };
             page.Controls.Add(card);
 
-            Label h = new Label();
-            h.Text = "进度同步（GitHub 仓库）";
+            Label h = syncHeading = new Label();
+            h.Text = "GitHub";
             h.Font = Theme.FB(13f);
             h.ForeColor = Theme.Navy;
             h.BackColor = Color.White;
@@ -70,7 +70,7 @@ namespace SRLogbook
             card.Controls.Add(boundLabel);
 
             syncHint = new Label();
-            syncHint.Text = "登录后即可同步；仓库已绑定。 / Sign in to sync; repository is preconfigured.";
+            syncHint.Text = "登录后即可同步。 / Sign in to sync.";
             syncHint.Font = Theme.F(8.2f);
             syncHint.ForeColor = Theme.Warm;
             syncHint.BackColor = Color.White;
@@ -145,6 +145,7 @@ namespace SRLogbook
             }
             SetPrimary(btnUpRefs);
             SetPrimary(btnUpProgress);
+            StyleDanger(btnRemoveRefs);
 
             UpdateSyncActionState();
 
@@ -155,7 +156,7 @@ namespace SRLogbook
             lblSStatus.SetBounds(24, 244, 850, 40);
             card.Controls.Add(lblSStatus);
 
-            Label logLabel = new Label();
+            Label logLabel = syncLogHeading = new Label();
             logLabel.Text = "同步日志";
             logLabel.Font = Theme.FB(10.5f);
             logLabel.ForeColor = Theme.Navy;
@@ -172,55 +173,69 @@ namespace SRLogbook
             txtSLog.SetBounds(24, 320, 850, 220);
             card.Controls.Add(txtSLog);
 
-            page.Resize += delegate
-            {
-                LayoutSyncPage(page, card);
-            };
+            page.AutoScroll = true;
+            page.Resize += delegate { if (uiReady) LayoutSyncPage(page, card); };
+            page.VisibleChanged += delegate { if (uiReady && page.Visible) LayoutSyncPage(page, card); };
             return page;
         }
 
         private void LayoutSyncPage(Panel page, Panel card)
         {
-            // 与成员资料、使用说明页一致：卡片铺满页面，日志框随窗口增高。
-            card.Width = Math.Max(Ui.S(400), page.ClientSize.Width - Ui.S(2));
-            card.Height = Math.Max(Ui.S(400), page.ClientSize.Height - Ui.S(2));
-            int contentWidth = Math.Max(Ui.S(300), card.ClientSize.Width - Ui.S(48));
-            // 仓库说明只有一行；原 40px 高度会压到 y=80 的账号状态，把“未连接 GitHub”上半截盖掉。
-            boundLabel.Height = Ui.S(26);
-            boundLabel.Width = contentWidth;
-            syncHint.Width = contentWidth;
-            lblSStatus.Width = contentWidth;
-            txtSLog.Width = contentWidth;
-            if (lblSyncAccount != null)
+            if (sizingSync || page == null || card == null || txtSLog == null) return;
+            sizingSync = true;
+            try
             {
-                lblSyncAccount.TextAlign = ContentAlignment.MiddleLeft;
-                lblSyncAccount.AutoEllipsis = true;
-                lblSyncAccount.SetBounds(Ui.S(24), Ui.S(80), contentWidth, Ui.S(22));
-            }
-            syncHint.Top = Ui.S(104);
-            int y = Ui.S(136), gap = Ui.S(10);
-            for (int g = 0; g < syncGroups.Length; g++)
-            {
-                Label title = syncGroupTitles[g], note = syncGroupNotes[g];
-                int titleWidth = Math.Min(contentWidth / 2, TextRenderer.MeasureText(title.Text, title.Font).Width + Ui.S(6));
-                title.SetBounds(Ui.S(24), y, titleWidth, Ui.S(26));
-                note.SetBounds(title.Right + Ui.S(10), y + Ui.S(2), Math.Max(Ui.S(40), contentWidth - titleWidth - Ui.S(10)), Ui.S(24));
-                y += Ui.S(30);
-                int x = Ui.S(24);
-                foreach (Button action in syncGroups[g])
+                // Re-measure once when Windows creates/removes the vertical scrollbar.
+                for (int pass = 0; pass < 3; pass++)
                 {
-                    int width = Math.Min(contentWidth, Math.Max(Ui.S(160), TextRenderer.MeasureText(action.Text, action.Font).Width + Ui.S(28)));
-                    if (x > Ui.S(24) && x + width > Ui.S(24) + contentWidth) { x = Ui.S(24); y += Ui.S(42); }
-                    action.SetBounds(x, y, width, Ui.S(32)); x += width + gap;
+                    int width = page.ClientSize.Width;
+                    bool compact = width < Dip(650) || page.ClientSize.Height < Dip(515);
+                    int pad = Dip(compact ? 12 : 20), gap = Dip(8), row = Dip(compact ? 32 : 35);
+                    int cw = Math.Max(1, width - 2 - pad * 2);
+                    int titleW = Math.Min(cw / 2, Dip(108));
+                    FitLabel(syncHeading, pad, pad, titleW, Dip(28));
+                    FitLabel(lblSyncAccount, syncHeading.Right + gap, pad, cw - titleW - gap, Dip(28));
+                    lblSyncAccount.TextAlign = ContentAlignment.MiddleRight;
+                    FitLabel(boundLabel, pad, syncHeading.Bottom + Dip(1), cw, Dip(21));
+                    FitLabel(syncHint, pad, boundLabel.Bottom + Dip(1), cw, Dip(21));
+                    int y = syncHint.Bottom + Dip(compact ? 7 : 13);
+                    for (int g = 0; g < syncGroups.Length; g++)
+                    {
+                        Label title = syncGroupTitles[g], note = syncGroupNotes[g];
+                        int tw = Math.Min(cw / 2, TextRenderer.MeasureText(Lang.T(title.Text), title.Font).Width + Dip(8));
+                        int nw = Math.Max(1, cw - tw - gap);
+                        int descriptionHeight = WrappedHeight(note, nw, 23);
+                        FitLabel(title, pad, y, tw, Dip(23));
+                        FitLabel(note, title.Right + gap, y, nw, descriptionHeight);
+                        // Irreversible actions must keep their entire explanation visible.
+                        note.AutoEllipsis = false;
+                        y = note.Bottom + Dip(5);
+                        int x = pad;
+                        int minimum = 0;
+                        foreach (Button action in syncGroups[g])
+                            minimum = Math.Max(minimum, MinimumButton(action, 118));
+                        int columns = Math.Min(3, Math.Max(1, (cw + gap) / Math.Max(1, minimum + gap)));
+                        int bw = Math.Min(Dip(238), (cw - gap * (columns - 1)) / columns);
+                        foreach (Button action in syncGroups[g])
+                        {
+                            if (x > pad && x + bw > pad + cw) { x = pad; y += row + gap; }
+                            Place(action, x, y, bw, row);
+                            x += bw + gap;
+                        }
+                        y += row + Dip(compact ? 9 : 14);
+                    }
+                    int captionWidth = Math.Min(cw / 2, Dip(102));
+                    FitLabel(syncLogHeading, pad, y, captionWidth, Dip(25));
+                    FitLabel(lblSStatus, syncLogHeading.Right + gap, y, cw - gap - captionWidth, Dip(25));
+                    int logTop = syncLogHeading.Bottom + Dip(5);
+                    FitCard(page, card, logTop + Dip(76) + pad);
+                    txtSLog.SetBounds(pad, logTop, cw, Math.Max(1, card.Height - logTop - pad));
+                    txtSLog.BackColor = Color.FromArgb(247, 249, 252);
+                    txtSLog.ForeColor = Theme.TextMain;
+                    if (page.ClientSize.Width == width) break;
                 }
-                y += Ui.S(32) + Ui.S(18);
             }
-            lblSStatus.Top = y;
-            txtSLog.Top = lblSStatus.Bottom + Ui.S(36);
-            // The log caption is the only bold label immediately above the log.
-            foreach (Control child in card.Controls)
-                if (child is Label && child.Font.Bold && child != lblSyncAccount && Array.IndexOf(syncGroupTitles, child) < 0 && child.Top > Ui.S(180)) child.Top = txtSLog.Top - Ui.S(28);
-            txtSLog.Height = Math.Max(Ui.S(50), card.ClientSize.Height - txtSLog.Top - Ui.S(12));
+            finally { sizingSync = false; }
         }
 
         private void AddSLabel(Control parent, string text, int x, int y)
@@ -298,12 +313,14 @@ namespace SRLogbook
             if (txtSLog == null) return;
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             if (boundLabel != null)
-                boundLabel.Text = (Lang.En ? "Repository: " : "已绑定仓库：")
-                    + (string.IsNullOrEmpty(c.owner) ? "bacoyc0928-art" : c.owner) + "/"
-                    + (string.IsNullOrEmpty(c.repo) ? "research-data" : c.repo) + " · "
-                    + (string.IsNullOrEmpty(c.branch) ? "main" : c.branch);
-            if (string.IsNullOrEmpty(txtSLog.Text))
-                txtSLog.Text = "提示：请先在左下角用本人的 GitHub 密钥登录 / Sign in with your own token first.";
+                boundLabel.Text = Program.LocalOnly ? Lang.T("本机模式 / Local mode")
+                    : GitHubSync.Configured(c) ? (Lang.En ? "Repository: " : "已绑定仓库：") + c.owner + "/" + c.repo + " · " + c.branch
+                    : Lang.T("首次登录时选择团队仓库。 / Choose your team repository at sign-in.");
+            if (syncHint != null)
+                syncHint.Text = Program.LocalOnly ? Lang.T("本机模式下不连接 GitHub。 / No GitHub connection in local mode.")
+                    : string.IsNullOrEmpty(sessionToken)
+                        ? Lang.T("登录 GitHub 后即可同步。 / Sign in to GitHub to sync.")
+                        : Lang.T("只处理勾选的文件。 / Only selected files are transferred.");
         }
 
         private bool ReadSyncForm(out string owner, out string repo, out string path, out string branch, out string token)
@@ -315,10 +332,15 @@ namespace SRLogbook
                 return false;
             }
             SyncConfig c = GitHubSync.LoadConfig(appDir);
-            owner = string.IsNullOrEmpty(c.owner) ? "bacoyc0928-art" : c.owner;
-            repo = string.IsNullOrEmpty(c.repo) ? "research-data" : c.repo;
-            path = string.IsNullOrEmpty(c.path) ? "sync/research_log.json" : c.path;
-            branch = string.IsNullOrEmpty(c.branch) ? "main" : c.branch;
+            if (!GitHubSync.Configured(c))
+            {
+                Msg.Show("请重新登录后选择团队仓库。 / Sign in again to select a team repository.", "进度同步");
+                return false;
+            }
+            owner = c.owner;
+            repo = c.repo;
+            path = c.path;
+            branch = c.branch;
             token = sessionToken;
             return true;
         }
@@ -366,10 +388,10 @@ namespace SRLogbook
 
         private async void PullSync()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            syncBusy = true;
+            SetTransferBusy(true);
             syncCard.Enabled = false;
             syncScope = ScopeString();
             lblSStatus.Text = "正在从 GitHub 读取…";
@@ -395,18 +417,18 @@ namespace SRLogbook
                 Log("拉取失败：" + ex.Message);
                 lblSStatus.Text = "拉取失败，详见日志。";
             }
-            finally { syncBusy = false; syncCard.Enabled = true; Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; Lang.Apply(this); }
         }
 
         private async void SyncAll()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            syncBusy = true;
+            SetTransferBusy(true);
             syncCard.Enabled = false;
             syncScope = ScopeString();
-            if (syncScope == "none") { syncBusy = false; syncCard.Enabled = true; Msg.Show("Select records or categories to sync.", "Progress Sync"); return; }
+            if (syncScope == "none") { SetTransferBusy(false); syncCard.Enabled = true; Msg.Show("Select records or categories to sync.", "Progress Sync"); return; }
             lblSStatus.Text = "正在同步…";
             try
             {
@@ -448,7 +470,7 @@ namespace SRLogbook
                 Log("同步失败：" + ex.Message);
                 lblSStatus.Text = "同步失败，详见日志。";
             }
-            finally { syncBusy = false; syncCard.Enabled = true; Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; Lang.Apply(this); }
         }
 
         private void SavePending()
@@ -534,12 +556,12 @@ namespace SRLogbook
         private void UploadMyResearch() { UploadPersonal(true); }
         private async void UploadPersonal(bool research)
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
             string folder = LoadPersonalFolder();
             if (!Directory.Exists(folder)) { Msg.Show("请先在“成员资料”页选择个人文件夹；未选择时上传会失败。", "成员资料"); return; }
-            syncBusy = true; syncCard.Enabled = false;
+            SetTransferBusy(true); syncCard.Enabled = false;
             try
             {
                 string login = await Task.Run(() => GitHubSync.GetUserLogin(token));
@@ -573,16 +595,16 @@ namespace SRLogbook
                 lblSStatus.Text = research ? "个人研究上传完成。" : "参考资料上传完成。";
             }
             catch (Exception ex) { Log("Upload failed: " + ex.Message); lblSStatus.Text = "上传失败，详见日志。"; }
-            finally { syncBusy = false; syncCard.Enabled = true; Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; Lang.Apply(this); }
         }
 
         private async void MergeTeamRefs()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             SyncConfig cfg = GitHubSync.LoadConfig(appDir);
             string token = sessionToken;
             if (string.IsNullOrEmpty(token)) { Msg.Show("请先在左下角登录 GitHub 账号。", "进度同步"); return; }
-            syncBusy = true; Cursor = Cursors.WaitCursor;
+            SetTransferBusy(true); Cursor = Cursors.WaitCursor;
             try
             {
                 string me = await Task.Run(() => GitHubSync.GetUserLogin(token));
@@ -594,35 +616,31 @@ namespace SRLogbook
                     if (!folders.Contains("references")) continue;
                     string dest = FileTransfers.Child(FileTransfers.Child(TeamConRefRoot(me), member), "references");
                     await Task.Run(() => FileTransfers.ReplaceFromDownload(dest, stage => GitHubSync.DownloadDir(cfg.owner, cfg.repo, "team/" + member + "/references", cfg.branch, token, stage)));
-                    foreach (string file in FileTransfers.UploadFiles(dest))
-                        if (!store.Refs.Exists(x => x.Path == file)) { store.Refs.Add(new RefItem { Title = Path.GetFileName(file), Path = file, Kind = "file", Personal = true }); added++; }
+                    added += WorkingFiles.Files(dest, false).Count;
                 }
-                Persist(); RebuildRefs(); Msg.Show("团队参考资料已下载，新增 " + added + " 条。", "成员资料");
+                RebuildRefs(); Msg.Show((Lang.En ? "Team files downloaded: " : "团队参考资料已下载：") + added, "成员资料");
             }
             catch (Exception ex) { Msg.Show("合并失败；旧副本保留：" + ex.Message, "成员资料"); }
-            finally { syncBusy = false; Cursor = Cursors.Default; }
+            finally { SetTransferBusy(false); Cursor = Cursors.Default; }
         }
 
         private async void UploadProgressFolder()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            string folder = Path.GetFullPath(LoadProgressFolder()).TrimEnd(Path.DirectorySeparatorChar);
+            string folder = LoadProgressFolder();
             if (!Directory.Exists(folder)) { Msg.Show("请先在“本地记录”选择文件夹 / Pick a progress folder first.", "本地记录"); return; }
-            if (SyncData.IsWithin(appDir, folder)) { Msg.Show("请选择专用进度文件夹，不能上传程序目录或其上级目录 / Choose a dedicated folder, not the program folder.", "本地记录"); return; }
-            syncBusy = true; syncCard.Enabled = false;
+            SetTransferBusy(true); syncCard.Enabled = false;
             lblSStatus.Text = "正在列出可上传文件… / Listing files…";
             try
             {
-                // 默认来源是 PersonalWorkspaceSRRec\Mat_Local；也可以“添加文件”从别处选。
-                string matLocal = AppPaths.MatLocal(appDir);
-                string sourceRoot = matLocal;
-                List<string> files = FileTransfers.UploadFiles(matLocal);
-                if (files.Count == 0) { sourceRoot = folder; files = FileTransfers.UploadFiles(folder); }
+                string sourceRoot = folder;
+                var rows = await Task.Run(() => Rows(WorkingFiles.Files(sourceRoot, true), f =>
+                    FileTransfers.ProgressRelativePath(f, sourceRoot) + "  ·  " + WorkingFiles.Size(new FileInfo(f).Length)));
                 List<string> picked = PickItems("上传本地记录 / Upload local progress",
-                    "默认列出 Mat_Local 里的文件；可勾选或用“添加文件”选别处，未勾选的不上传。 / Lists Mat_Local by default; check files or add others; unchecked files are not sent.",
-                    Rows(files, f => FileTransfers.ProgressRelativePath(f, sourceRoot) + "  ·  " + Math.Max(1, new FileInfo(f).Length / 1024) + " KB"), true);
+                    "只列出工作文件夹内不超过 50 MiB 的文件。勾选后上传。 / Select files from your working folder (up to 50 MiB).",
+                    rows, true);
                 if (picked.Count == 0) { lblSStatus.Text = "已取消 / Cancelled."; return; }
                 List<KeyValuePair<string, string>> uploads = FileTransfers.ProgressUploads(sourceRoot, picked);
                 string login = await Task.Run(() => GitHubSync.GetUserLogin(token));
@@ -631,7 +649,7 @@ namespace SRLogbook
                 foreach (KeyValuePair<string, string> upload in uploads)
                 {
                     string rel = upload.Value;
-                    byte[] bytes = File.ReadAllBytes(upload.Key);
+                    byte[] bytes = await Task.Run(() => FileTransfers.ReadUpload(upload.Key));
                     await Task.Run(() => GitHubSync.UploadFileBytes(owner, repo, "team/" + login + "/progress/" + rel, branch, token, bytes));
                     n++;
                 }
@@ -640,7 +658,7 @@ namespace SRLogbook
                 lblSStatus.Text = "本地记录上传完成 / Progress uploaded: " + n + " 个文件 / files";
             }
             catch (Exception ex) { Log("本地记录上传失败（可能已上传部分文件）/ Upload failed: " + ex.Message); lblSStatus.Text = "上传失败，详见日志 / Upload failed; see log."; }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
         }
 
         /// <summary>平面按钮禁用时默认几乎看不出区别；未登录时用浅灰底和浅边框明确表示“暂不可用”。</summary>
@@ -656,6 +674,7 @@ namespace SRLogbook
                 b.Cursor = b.Enabled ? Cursors.Hand : Cursors.Default;
             };
             LookAppliers[b] = apply;
+            b.Disposed += delegate { LookAppliers.Remove(b); PrimaryButtons.Remove(b); };
             b.EnabledChanged += apply;
             apply(b, EventArgs.Empty);
         }
@@ -671,23 +690,7 @@ namespace SRLogbook
             LookAppliers[b](b, EventArgs.Empty);
         }
 
-        private void UpdateSyncActionState()
-        {
-            bool has = !string.IsNullOrEmpty(sessionToken);
-            // 快速发行同样需要登录：未登录时禁用发帖与历史记录，避免点了才弹提示。
-            if (postPublishButton != null) postPublishButton.Enabled = has;
-            if (postHistoryButton != null) postHistoryButton.Enabled = has;
-            if (postComposer != null) postComposer.ReadOnly = !has;
-            // 使用说明未登录时只读：上传、读取云端、恢复默认、改动日志都需要登录。
-            if (helpToolbarButtons != null) foreach (Button b in helpToolbarButtons) b.Enabled = has;
-            if (btnOthers != null) btnOthers.Enabled = has;
-            if (btnDefault != null) btnDefault.Enabled = has;
-            if (btnUpRefs != null) btnUpRefs.Enabled = has;
-            if (btnUpProgress != null) btnUpProgress.Enabled = has;
-            if (btnRemoveRefs != null) btnRemoveRefs.Enabled = has;
-            if (btnPublicDown != null) btnPublicDown.Enabled = has;
-            if (btnPublicUp != null) btnPublicUp.Enabled = has;
-        }
+        private void UpdateSyncActionState() { UpdateActionGates(); }
 
         /// <summary>通用“先预览、再勾选”对话框：列出可下载或可上传的条目，只处理勾选项。</summary>
         private List<string> PickItems(string title, string hint, IList<KeyValuePair<string, string>> items, bool allowBrowse)
@@ -714,12 +717,19 @@ namespace SRLogbook
                 list.Anchor = AnchorStyles.Top | AnchorStyles.Bottom | AnchorStyles.Left | AnchorStyles.Right;
                 list.CheckOnClick = true; list.IntegralHeight = false;
                 list.Font = Theme.F(9f);
-                foreach (KeyValuePair<string, string> it in items) list.Items.Add(it.Value, true);
+                list.HorizontalScrollbar = true;
+                foreach (KeyValuePair<string, string> it in items) list.Items.Add(it.Value, false);
                 Button all = Dlg.Button("全选 / Select All");
                 Button none = Dlg.Button("全不选 / Select None");
                 all.Click += delegate { for (int i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, true); };
                 none.Click += delegate { for (int i = 0; i < list.Items.Count; i++) list.SetItemChecked(i, false); };
                 Button ok = Dlg.Button("确定 / OK");
+                ok.Enabled = false;
+                list.ItemCheck += delegate(object sender, ItemCheckEventArgs e)
+                {
+                    int n = list.CheckedItems.Count + (e.NewValue == CheckState.Checked ? 1 : 0) - (e.CurrentValue == CheckState.Checked ? 1 : 0);
+                    ok.Enabled = n > 0;
+                };
                 Button cancel = Dlg.Button("取消 / Cancel");
                 ok.Click += delegate { dialog.DialogResult = DialogResult.OK; dialog.Close(); };
                 cancel.Click += delegate { dialog.Close(); };
@@ -736,12 +746,23 @@ namespace SRLogbook
                             if (od.ShowDialog(dialog) != DialogResult.OK) return;
                             foreach (string f in od.FileNames)
                             {
-                                bool exists = false;
-                                foreach (KeyValuePair<string, string> it in items) if (string.Equals(it.Key, f, StringComparison.OrdinalIgnoreCase)) exists = true;
-                                if (exists) continue;
-                                FileInfo info = new FileInfo(f);
-                                items.Add(new KeyValuePair<string, string>(f, info.Name + "  ·  " + Math.Max(1, info.Length / 1024) + " KB"));
-                                list.Items.Add(items[items.Count - 1].Value, true);
+                                try
+                                {
+                                    FileTransfers.NoLinks(f);
+                                    int existing = -1;
+                                    for (int i = 0; i < items.Count; i++)
+                                        if (string.Equals(items[i].Key, f, StringComparison.OrdinalIgnoreCase)) { existing = i; break; }
+                                    if (existing >= 0) { list.SetItemChecked(existing, true); continue; }
+                                    FileInfo info = new FileInfo(f);
+                                    if (!info.Exists || info.Length > FileTransfers.MaxUploadBytes || WorkingFiles.InternalFile(info.Name))
+                                    {
+                                        Msg.Show(Lang.T("文件不可用或超过 50 MiB： / File unavailable or over 50 MiB: ") + info.Name, title);
+                                        continue;
+                                    }
+                                    items.Add(new KeyValuePair<string, string>(f, info.FullName + "  ·  " + WorkingFiles.Size(info.Length)));
+                                    list.Items.Add(items[items.Count - 1].Value, true);
+                                }
+                                catch (Exception ex) { Msg.Show(ex.Message, title); }
                             }
                         }
                     };
@@ -779,10 +800,10 @@ namespace SRLogbook
 
         private async void PullOthersContent()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            syncBusy = true; syncCard.Enabled = false;
+            SetTransferBusy(true); syncCard.Enabled = false;
             lblSStatus.Text = "正在读取团队成员… / Reading team members…";
             try
             {
@@ -831,26 +852,26 @@ namespace SRLogbook
                 foreach (string member in picked)
                 {
                     if (!uploaded.Exists(x => string.Equals(x, member, StringComparison.OrdinalIgnoreCase))) continue;
-                    string dest = Path.Combine(AppPaths.PublicTemp(appDir), AppPaths.Sanitize(member));
+                    string dest = FileTransfers.Child(AppPaths.PublicTemp(appDir), member);
                     if (await Task.Run(() => GitHubSync.DownloadMemberFiles(owner, repo, member, branch, token, dest))) n++;
                 }
                 SaveSyncConfig();
                 lblSStatus.Text = n == 0 ? "没有其他成员内容 / No other member content." : "已下载 / Downloaded: " + n;
                 string baseDir = AppPaths.PublicTemp(appDir);
                 Log(lblSStatus.Text + " " + baseDir);
-                if (n > 0) OpenPath(baseDir);
+                if (n > 0) { RebuildRefs(); OpenPath(baseDir); }
             }
             catch (Exception ex) { Log("下载他人内容失败 / Download failed: " + ex.Message); lblSStatus.Text = "下载失败，原有内容保留，详见日志 / Download failed; existing files kept."; }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
         }
 
         private async void PullDefaultLibrary()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
             string local = AppPaths.DefaultReferences(appDir);
-            syncBusy = true; syncCard.Enabled = false;
+            SetTransferBusy(true); syncCard.Enabled = false;
             lblSStatus.Text = "正在读取默认资料库… / Reading default library…";
             try
             {
@@ -868,13 +889,9 @@ namespace SRLogbook
                 {
                     string sha = null;
                     byte[] bytes = await Task.Run(() => GitHubSync.GetFileBytes(owner, repo, "default/" + name, branch, token, out sha));
-                    if (bytes == null) continue;
+                    if (bytes == null) throw new IOException("File no longer available: " + name);
                     string dest = FileTransfers.Child(local, name);
-                    if (File.Exists(dest)) { File.Copy(dest, dest + ".bak-" + DateTime.Now.ToString("yyyyMMddHHmmss"), true); updated++; }
-                    string temp = dest + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                    File.WriteAllBytes(temp, bytes);
-                    if (File.Exists(dest)) File.Delete(dest);
-                    File.Move(temp, dest);
+                    if (FileTransfers.WriteDownload(dest, bytes, true) != null) updated++;
                     n2++;
                 }
                 SaveSyncConfig();
@@ -882,17 +899,17 @@ namespace SRLogbook
                 Log(lblSStatus.Text); RebuildRefs();
             }
             catch (Exception ex) { Log("下载默认资料库失败 / Default library failed: " + ex.Message); lblSStatus.Text = "下载失败，原有默认资料库保留 / Failed; existing library kept."; }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
         }
 
         /// <summary>下载公共资料库（远端 public/）到 References\PublicLib，永久保存；已下载的同名文件跳过（公共文件不可修改）。</summary>
         private async void PullPublicLibrary()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
             string local = AppPaths.PublicLib(appDir);
-            syncBusy = true; syncCard.Enabled = false;
+            SetTransferBusy(true); syncCard.Enabled = false;
             lblSStatus.Text = "正在读取公共资料库… / Reading public library…";
             try
             {
@@ -912,19 +929,17 @@ namespace SRLogbook
                 {
                     string sha = null;
                     byte[] bytes = await Task.Run(() => GitHubSync.GetFileBytes(owner, repo, PublicRemoteDir + "/" + name, branch, token, out sha));
-                    if (bytes == null) continue;
+                    if (bytes == null) throw new IOException("File no longer available: " + name);
                     string dest = FileTransfers.Child(local, name);
                     if (File.Exists(dest)) continue;
-                    string temp = dest + ".tmp-" + Guid.NewGuid().ToString("N").Substring(0, 8);
-                    File.WriteAllBytes(temp, bytes);
-                    File.Move(temp, dest);
+                    FileTransfers.WriteDownload(dest, bytes, false);
                     n2++;
                 }
                 lblSStatus.Text = "公共资料已下载 / Public files downloaded: " + n2;
                 Log(lblSStatus.Text); RebuildRefs();
             }
             catch (Exception ex) { Log("下载公共资料库失败 / Public library failed: " + ex.Message); lblSStatus.Text = "下载失败，已下载的公共资料保留 / Failed; downloaded public files kept."; }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
         }
 
         internal const string PublicRemoteDir = "public";
@@ -935,22 +950,18 @@ namespace SRLogbook
         /// </summary>
         private async void UploadToPublicLibrary()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            List<string> candidates = new List<string>();
-            string previewDir = AppPaths.ReferenceDir(appDir);
-            if (Directory.Exists(previewDir))
-                foreach (string f in Directory.GetFiles(previewDir, "*", SearchOption.AllDirectories)) candidates.Add(f);
-            candidates.Sort(StringComparer.OrdinalIgnoreCase);
-            List<string> picked = PickItems("上传至公共资料库 / Upload to public library",
-                "默认列出 Reference 里的文件，也可“添加文件”。上传后全员可下载，且不能撤除或覆盖。 / Lists Reference by default. Uploaded files are shared with everyone and cannot be removed or replaced.",
-                Rows(candidates, f => Path.GetFileName(f) + "  ·  " + Math.Max(1, new FileInfo(f).Length / 1024) + " KB"), true);
-            if (picked.Count == 0) { lblSStatus.Text = "已取消 / Cancelled."; return; }
-            syncBusy = true; syncCard.Enabled = false;
-            lblSStatus.Text = "正在检查公共资料库… / Checking public library…";
+            SetTransferBusy(true); syncCard.Enabled = false;
             try
             {
+                var candidates = await Task.Run(() => ReferenceChoices());
+                List<string> picked = PickItems("上传至公共资料库 / Upload to public library",
+                    "上传后全员可下载，不能撤除或覆盖。 / Everyone can download shared files; uploads cannot be removed or replaced.",
+                    candidates, true);
+                if (picked.Count == 0) { lblSStatus.Text = "已取消 / Cancelled."; return; }
+                lblSStatus.Text = "正在检查公共资料库… / Checking public library…";
                 string local = AppPaths.PublicLib(appDir);
                 HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string file in picked)
@@ -978,10 +989,10 @@ namespace SRLogbook
                 foreach (string file in picked)
                 {
                     string name = Path.GetFileName(file);
-                    byte[] bytes = File.ReadAllBytes(file);
+                    byte[] bytes = await Task.Run(() => FileTransfers.ReadUpload(file));
                     await Task.Run(() => GitHubSync.PutFileBytes(owner, repo, PublicRemoteDir + "/" + name, branch, token, bytes, null));
                     string copy = FileTransfers.Child(local, name);
-                    if (!File.Exists(copy)) File.Copy(file, copy);
+                    if (!File.Exists(copy)) FileTransfers.WriteDownload(copy, bytes, false);
                     done++;
                 }
                 lblSStatus.Text = "已上传到公共资料库 / Uploaded to public library: " + done;
@@ -997,30 +1008,30 @@ namespace SRLogbook
                 }
                 else { Log("上传至公共资料库失败（可能已上传部分文件）/ Public upload failed: " + ex.Message); lblSStatus.Text = "上传失败，详见日志 / Upload failed; see log."; }
             }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+        }
+
+        private List<KeyValuePair<string, string>> ReferenceChoices()
+        {
+            string folder = AppPaths.ReferenceDir(appDir);
+            return Rows(WorkingFiles.Files(folder, true), file =>
+                FileTransfers.ProgressRelativePath(file, folder) + "  ·  " + WorkingFiles.Size(new FileInfo(file).Length));
         }
 
         private async void UploadRefsAction()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            // 参考资料默认来自 PersonalWorkspaceSRRec\Reference，不再要求先选“个人文件夹”。
-            List<string> candidates = new List<string>();
-            // 默认来源是 PersonalWorkspaceSRRec\Reference，也可以“添加文件”从别处选（用户 2026-10-21 要求）。
-            string previewDir = AppPaths.ReferenceDir(appDir);
-            if (Directory.Exists(previewDir))
-                foreach (string f in Directory.GetFiles(previewDir, "*", SearchOption.AllDirectories)) candidates.Add(f);
-            candidates.Sort(StringComparer.OrdinalIgnoreCase);
-            List<string> picked = PickItems("上传参考资料 / Upload references",
-                "默认列出 Reference 里的文件；也可用“添加文件”选别处。未勾选的不会上传。 / Lists Reference by default; check files or add others; unchecked files are not sent.",
-                Rows(candidates, f => Path.GetFileName(f) + "  ·  " + Math.Max(1, new FileInfo(f).Length / 1024) + " KB"), true);
-            if (picked.Count == 0) { lblSStatus.Text = "已取消 / Cancelled."; return; }
-            string[] files = picked.ToArray();
-            syncBusy = true; syncCard.Enabled = false;
-            lblSStatus.Text = "正在上传参考资料…";
+            SetTransferBusy(true); syncCard.Enabled = false;
             try
             {
+                var candidates = await Task.Run(() => ReferenceChoices());
+                List<string> picked = PickItems("上传参考资料 / Upload references",
+                    "仅上传勾选的文件，每个不超过 50 MiB。 / Only checked files are sent (50 MiB per file).", candidates, true);
+                if (picked.Count == 0) { lblSStatus.Text = "已取消 / Cancelled."; return; }
+                string[] files = picked.ToArray();
+                lblSStatus.Text = Lang.T("正在上传参考资料…");
                 HashSet<string> names = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
                 foreach (string file in files)
                 {
@@ -1036,10 +1047,10 @@ namespace SRLogbook
                 foreach (string file in files)
                 {
                     string name = Path.GetFileName(file), copy = FileTransfers.Child(refDir, name);
-                    if (!Path.GetFullPath(file).Equals(copy, StringComparison.OrdinalIgnoreCase)) File.Copy(file, copy, true);
                     string remote = "team/" + login + "/references/" + name;
-                    byte[] bytes = File.ReadAllBytes(file);
+                    byte[] bytes = await Task.Run(() => FileTransfers.ReadUpload(file));
                     await Task.Run(() => GitHubSync.UploadFileBytes(owner, repo, remote, branch, token, bytes));
+                    if (!SyncData.IsWithin(file, refDir) && !File.Exists(copy)) FileTransfers.WriteDownload(copy, bytes, false);
                     selected.Add(new RefItem { Title = name, Path = remote, RelPath = name, Kind = "file", Personal = true });
                 }
                 string metaPath = "team/" + login + "/references.json";
@@ -1056,25 +1067,20 @@ namespace SRLogbook
                     catch (GitHubApiException ex) { if (attempt >= 2 || (ex.StatusCode != 409 && ex.StatusCode != 422)) throw; }
                 }
                 SyncData.WriteAtomic(Path.Combine(AppPaths.PersonalProgress(appDir), "references.json"), SyncData.Serializer().Serialize(merged));
-                foreach (RefItem item in selected)
-                {
-                    string local = FileTransfers.Child(refDir, item.RelPath);
-                    if (!store.Refs.Exists(x => x.Path == local)) store.Refs.Add(new RefItem { Title = item.Title, Path = local, Kind = "file", Personal = true });
-                }
-                Persist(); RebuildRefs(); SaveSyncConfig();
+                RebuildRefs(); SaveSyncConfig();
                 Log("已上传 / Uploaded " + files.Length + " 个参考文件 / reference file(s).");
                 lblSStatus.Text = "参考资料上传完成 / References uploaded.";
             }
             catch (Exception ex) { Log("参考资料上传失败（可能已上传部分文件）/ Upload failed: " + ex.Message); lblSStatus.Text = "上传失败，详见日志 / Upload failed; see log."; }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
         }
 
         private async void RemoveMyUploadedRefs()
         {
-            if (syncBusy || teamLoading) return;
+            if (RemoteBusy) return;
             string owner, repo, path, branch, token;
             if (!ReadSyncForm(out owner, out repo, out path, out branch, out token)) return;
-            syncBusy = true; syncCard.Enabled = false;
+            SetTransferBusy(true); syncCard.Enabled = false;
             lblSStatus.Text = "正在读取你上传的参考资料… / Reading your uploaded references…";
             try
             {
@@ -1093,35 +1099,26 @@ namespace SRLogbook
                     "勾选要从团队区删除的文件；只删除勾选项，其他人将无法再下载它们。 / Check the files to delete; only checked ones are removed.",
                     Rows(names, n => n), false);
                 if (selected.Count == 0) { lblSStatus.Text = "已取消 / Cancelled."; return; }
-                string ask = "将从团队区永久删除你上传的 " + selected.Count + " 个参考资料（其他人将无法再下载）。继续？ / Permanently remove " + selected.Count + " uploaded file(s)?";
+                string ask = Lang.En ? "Remove " + selected.Count + " shared file(s)? Your local files are kept."
+                    : "从团队区撤除 " + selected.Count + " 个文件？本机文件会保留。";
                 if (Msg.Show(ask, "撤除参考资料", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes)
                 { lblSStatus.Text = "已取消 / Cancelled."; return; }
-                string personal = LoadPersonalFolder();
                 int removed = 0;
                 foreach (string name in selected)
                 {
                     string remotePath = remoteDir + "/" + name;
                     string sha = remote[name];
                     await Task.Run(() => GitHubSync.DeleteFile(owner, repo, remotePath, branch, token, sha));
-                    if (Directory.Exists(personal))
-                    {
-                        string local = FileTransfers.LocalReferenceCopy(personal, name);
-                        if (File.Exists(local))
-                        {
-                            try { File.Delete(local); } catch { }
-                            store.Refs.RemoveAll(x => x != null && string.Equals(x.Path, local, StringComparison.OrdinalIgnoreCase));
-                        }
-                    }
+                    // Revoking a shared file never grants permission to delete the local original.
                     removed++;
                     Log("已撤除 / Removed: " + remotePath);
                 }
                 await UpdateReferencesManifest(owner, repo, branch, token, login, selected);
-                Persist(); RebuildRefs();
-                lblSStatus.Text = "已撤除 / Removed: " + removed;
+                lblSStatus.Text = (Lang.En ? "Removed from team; local files kept: " : "已撤除团队副本，本机文件保留：") + removed;
                 Msg.Show(lblSStatus.Text, "撤除参考资料");
             }
             catch (Exception ex) { Log("撤除参考资料失败 / Remove failed: " + ex.Message); lblSStatus.Text = "撤除失败，详见日志 / Remove failed; see log."; }
-            finally { syncBusy = false; syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
+            finally { SetTransferBusy(false); syncCard.Enabled = true; UpdateSyncActionState(); Lang.Apply(this); }
         }
 
         private async Task UpdateReferencesManifest(string owner, string repo, string branch, string token, string login, List<string> removedNames)
@@ -1159,23 +1156,12 @@ namespace SRLogbook
                 list.IntegralHeight = false;
                 list.Font = Theme.F(9f);
                 foreach (string n in names) list.Items.Add(n, true);
-                Panel bottom = new Panel();
-                bottom.Dock = DockStyle.Bottom;
-                bottom.Height = 48;
-                Button ok = new Button();
-                ok.Text = "撤除所选";
-                ok.FlatStyle = FlatStyle.Flat;
-                ok.SetBounds(330, 10, 120, 30);
+                Button ok = Dlg.Button("撤除所选"), cancel = Dlg.Button("取消");
+                StyleDanger(ok);
                 ok.Click += delegate { dialog.DialogResult = DialogResult.OK; dialog.Close(); };
-                Button cancel = new Button();
-                cancel.Text = "取消";
-                cancel.FlatStyle = FlatStyle.Flat;
-                cancel.SetBounds(460, 10, 100, 30);
                 cancel.Click += delegate { dialog.Close(); };
-                bottom.Controls.Add(ok);
-                bottom.Controls.Add(cancel);
                 dialog.Controls.Add(list);
-                dialog.Controls.Add(bottom);
+                Dlg.BottomBar(dialog, ok, cancel);
                 dialog.AcceptButton = ok;
                 dialog.CancelButton = cancel;
                 Lang.Apply(dialog);

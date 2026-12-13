@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -119,14 +119,14 @@ namespace SRLogbook
 
     public static class Theme
     {
-        public static readonly Color Navy = Color.FromArgb(31, 42, 68);
-        public static readonly Color SideActive = Color.FromArgb(43, 58, 88);
-        public static readonly Color Accent = Color.FromArgb(45, 108, 223);
+        public static readonly Color Navy = Color.FromArgb(24, 38, 61);
+        public static readonly Color SideActive = Color.FromArgb(39, 63, 101);
+        public static readonly Color Accent = Color.FromArgb(38, 95, 202);
         public static readonly Color AccentSoft = Color.FromArgb(232, 239, 253);
-        public static readonly Color AccentHover = Color.FromArgb(37, 92, 196);
+        public static readonly Color AccentHover = Color.FromArgb(29, 78, 169);
         public static readonly Color Warm = Color.FromArgb(196, 122, 42);
         public static readonly Color Bg = Color.FromArgb(244, 246, 250);
-        public static readonly Color CardBorder = Color.FromArgb(226, 231, 240);
+        public static readonly Color CardBorder = Color.FromArgb(215, 223, 234);
         public static readonly Color TextMain = Color.FromArgb(31, 41, 55);
         public static readonly Color TextMuted = Color.FromArgb(94, 105, 122);
         public static readonly Color TextFaint = Color.FromArgb(132, 141, 158);
@@ -143,7 +143,7 @@ namespace SRLogbook
         }
     }
 
-    public class SideButton : Panel
+    public partial class SideButton : Panel
     {
         private Label lbl;
         private Panel bar;
@@ -153,6 +153,9 @@ namespace SRLogbook
         {
             SetStyle(ControlStyles.AllPaintingInWmPaint | ControlStyles.OptimizedDoubleBuffer | ControlStyles.UserPaint, true);
             BackColor = Theme.Navy;
+            TabStop = true;
+            SetStyle(ControlStyles.Selectable, true);
+            AccessibleRole = AccessibleRole.PushButton;
             Height = 46;
             Width = width;
             Location = new Point(0, y);
@@ -170,7 +173,7 @@ namespace SRLogbook
             lbl.SetBounds(26, 0, width - 62, 46);
             lbl.TextAlign = ContentAlignment.MiddleLeft;
             lbl.ForeColor = Color.FromArgb(196, 208, 228);
-            lbl.Font = Theme.F(10.5f);
+            lbl.Font = normalFace;
             lbl.BackColor = Theme.Navy;
             lbl.Cursor = Cursors.Hand;
             Controls.Add(lbl);
@@ -190,7 +193,8 @@ namespace SRLogbook
             BackColor = sel ? Theme.SideActive : Theme.Navy;
             lbl.BackColor = BackColor;
             lbl.ForeColor = sel ? Color.White : Color.FromArgb(196, 208, 228);
-            lbl.Font = sel ? Theme.FB(10.5f) : Theme.F(10.5f);
+            lbl.Font = sel ? selectedFace : normalFace;
+            Invalidate();
         }
 
         public override string Text
@@ -211,9 +215,10 @@ namespace SRLogbook
         protected override void OnPaint(PaintEventArgs e)
         {
             base.OnPaint(e);
+            PaintNavigation(e.Graphics);
             if (!badge) return;
             int d = Ui.S(9);
-            int x = Width - d - Ui.S(16), y = (Height - d) / 2;
+            int x = Width - d - Ui.S(10), y = (Height - d) / 2;
             using (SolidBrush b = new SolidBrush(Color.FromArgb(226, 64, 64)))
                 e.Graphics.FillEllipse(b, x, y, d, d);
         }
@@ -428,7 +433,7 @@ namespace SRLogbook
             appDir = Path.GetDirectoryName(Application.ExecutablePath);
             Lang.Load(appDir);
             LoadNews();
-            workspaceFolder = LoadWorkspace();
+            workspaceFolder = Program.LocalOnly ? AppPaths.Ensure(appDir) : LoadWorkspace();
             if (!Directory.Exists(workspaceFolder))
             {
                 workspaceFolder = AppPaths.Ensure(appDir);
@@ -443,13 +448,9 @@ namespace SRLogbook
             defaultRef.Path = AppPaths.DefaultReferences(appDir);
             defaultRef.RelPath = "";
 
-            this.Text = "SRPRecorder2027 · 0.2.15";
-            // 主窗口与最小尺寸都限制在屏幕工作区内，避免小屏/高缩放下窗口比屏幕还高、底部按钮被切掉。
-            Rectangle work = Screen.PrimaryScreen == null ? new Rectangle(0, 0, 1280, 800) : Screen.PrimaryScreen.WorkingArea;
-            int fitW = Math.Max(Ui.S(760), work.Width - Ui.S(40));
-            int fitH = Math.Max(Ui.S(520), work.Height - Ui.S(60));
-            this.ClientSize = new Size(Math.Min(Ui.S(1180), fitW), Math.Min(Ui.S(730), fitH));
-            this.MinimumSize = new Size(Math.Min(Ui.S(1020), fitW), Math.Min(Ui.S(680), fitH));
+            this.Text = "SRPRecorder2027 · " + Updater.CurrentText();
+            AutoScaleMode = AutoScaleMode.None;
+            SetInitialWindowSize();
             this.StartPosition = FormStartPosition.CenterScreen;
             this.BackColor = Theme.Bg;
             this.Font = Theme.F(10f);
@@ -467,14 +468,17 @@ namespace SRLogbook
             BuildPages();
             Ui.StaticBuild = false;
             pagesHost.BringToFront();
-            SetPage(0);
+            ClientSizeChanged += delegate { ReflowWorkspace(); };
+            Shown += delegate { Dlg.Clamp(this); ReflowWorkspace(); };
+            SetPage(Program.LocalOnly ? 3 : 0);
             RefreshCategoryCombo();
             RefreshList();
             if (lstEntries != null && lstEntries.Items.Count > 0)
             {
                 lstEntries.SelectedIndex = 0;
             }
-            FormClosing += delegate(object sender, FormClosingEventArgs e) { if (syncBusy || teamLoading) { e.Cancel = true; return; } saveTimer.Stop(); SaveCurrent(); if (helpDirty && helpEditor != null) SaveHelpDraft(); AppPaths.ClearPublicTemp(appDir); };
+            FormClosing += ClosingWorkspace;
+            ShowWorkingFolderState(LoadProgressFolder(), null);
             Lang.Apply(this);
         }
 
@@ -615,81 +619,10 @@ namespace SRLogbook
             }
         }
 
-        private void ApplyFixedCategories(Store s)
-        {
-            string user = Environment.UserName;
-            string personal = "其他个人材料 -- " + user;
-            for (int i = s.Categories.Count - 1; i >= 0; i--)
-            {
-                string n = s.Categories[i].Name ?? "";
-                if (n.StartsWith("其他个人材料", StringComparison.Ordinal))
-                {
-                    s.Categories[i].Name = personal;
-                    continue;
-                }
-                if (n != "文献" && n != "文献总结" && n != "个人总结" && n != "协作工作栏")
-                    s.Categories.RemoveAt(i);
-            }
-            string[] base4 = new string[] { "文献", "文献总结", "个人总结", "协作工作栏" };
-            foreach (string n in base4)
-            {
-                bool exists = false;
-                foreach (Category c in s.Categories) if (c.Name == n) { exists = true; break; }
-                if (!exists) s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = n, Updated = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ") });
-            }
-            bool hasPersonal = false;
-            foreach (Category c in s.Categories) if (c.Name == personal) { hasPersonal = true; break; }
-            if (!hasPersonal) s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = personal, Updated = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ") });
-        }
-
         private void AddDefaultCategory(Store s, string name, int total, int done, double hours)
         {
             foreach (Category c in s.Categories) if (c.Name == name) return;
             s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = name, TaskTotal = total, TaskDone = done, Hours = hours });
-        }
-
-        private void Seed(Store s)
-        {
-            string doc1 = Path.Combine(projectRoot, "An Introduction to Synchrotron Radiation Techniques and Applications (Philip Willmott) (z-library.sk, 1lib.sk, z-lib.sk).pdf");
-            string doc2 = Path.Combine(projectRoot, "同步辐射装置与狭义相对论基础.docx");
-            string doc3 = Path.Combine(projectRoot, "同步辐射器件资料", "旧版（器件详述）", "同步辐射光源核心器件_功能_原理与性能.docx");
-            string doc4 = Path.Combine(projectRoot, "Introduction to General Relativity A Course for Undergraduate Students of Physics (Cosimo Bambi) (z-library.sk, 1lib.sk, z-lib.sk).pdf");
-
-            s.Refs.Add(new RefItem { Title = "项目根目录（书籍与文档）", Path = projectRoot, RelPath = "", Kind = "folder" });
-            if (File.Exists(doc1)) s.Refs.Add(new RefItem { Title = "An Introduction to Synchrotron Radiation", Path = doc1, RelPath = Path.GetFileName(doc1), Kind = "pdf" });
-            if (File.Exists(doc2)) s.Refs.Add(new RefItem { Title = "同步辐射装置与狭义相对论基础", Path = doc2, RelPath = Path.GetFileName(doc2), Kind = "docx" });
-            if (File.Exists(doc3)) s.Refs.Add(new RefItem { Title = "旧版：器件详述（高年级可读）", Path = doc3, RelPath = "同步辐射器件资料\\旧版（器件详述）\\同步辐射光源核心器件_功能_原理与性能.docx", Kind = "docx" });
-            string doc5 = Path.Combine(projectRoot, "同步辐射器件资料", "高中生版", "01_同步辐射入门_中英对照.docx");
-            string doc6 = Path.Combine(projectRoot, "同步辐射器件资料", "高中生版", "02_数学与物理补充_推导讲义.docx");
-            if (File.Exists(doc5)) s.Refs.Add(new RefItem { Title = "高中生版：同步辐射入门（中英对照）", Path = doc5, RelPath = "同步辐射器件资料\\高中生版\\01_同步辐射入门_中英对照.docx", Kind = "docx" });
-            if (File.Exists(doc6)) s.Refs.Add(new RefItem { Title = "高中生版：数学与物理补充（推导）", Path = doc6, RelPath = "同步辐射器件资料\\高中生版\\02_数学与物理补充_推导讲义.docx", Kind = "docx" });
-            if (File.Exists(doc4)) s.Refs.Add(new RefItem { Title = "Introduction to General Relativity (Bambi)", Path = doc4, RelPath = Path.GetFileName(doc4), Kind = "pdf" });
-            s.Refs.Add(new RefItem { Title = "本软件所在文件夹", Path = Path.Combine(projectRoot, "同步辐射器件资料"), RelPath = "同步辐射器件资料", Kind = "folder" });
-            string litDir = Path.Combine(projectRoot, "同步辐射器件资料", "文献");
-            if (Directory.Exists(litDir)) s.Refs.Add(new RefItem { Title = "文献（PDF 资料库）", Path = litDir, RelPath = "同步辐射器件资料\\文献", Kind = "folder" });
-
-            Entry e = new Entry();
-            e.Id = Guid.NewGuid().ToString("N");
-            e.Title = "项目启动：器件资料整理与记录工具";
-            e.Date = DateTime.Now.ToString("yyyy-MM-dd");
-            e.Category = "写作/汇报";
-            e.Status = "进行中";
-            e.Progress = 35;
-            e.Updated = DateTime.UtcNow.ToString("yyyy-MM-ddTHH:mm:ss.fffffffZ");
-            e.Content = "已完成：\r\n1. 通读 Willmott《An Introduction to Synchrotron Radiation》中关于储存环、插入件与光束线的章节；\r\n2. 梳理同步辐射光源的主要器件，整理为《同步辐射光源核心器件：功能、物理原理与特殊性能》；\r\n3. 搭建本记录工具，把常用书籍与文档加入“参考文献与资料”，点击即可打开。\r\n\r\n下一步：\r\n· 补充波荡器与光束线光学方面的定量数据；\r\n· 为每条结论补上可核查的文献出处。";
-            s.Entries.Add(e);
-
-            if (s.Categories.Count == 0)
-            {
-                string lit = Path.Combine(projectRoot, "同步辐射器件资料", "文献", "文献目录.md");
-                Category c1 = new Category { Id = Guid.NewGuid().ToString("N"), Name = "文献阅读", TaskTotal = 8, TaskDone = 2, Hours = 20 };
-                if (File.Exists(lit)) c1.Links.Add(new CatLink { Title = "文献目录", Url = lit, Kind = "file" });
-                s.Categories.Add(c1);
-                s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = "实验设计", TaskTotal = 4, TaskDone = 0, Hours = 12 });
-                s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = "数据分析", TaskTotal = 4, TaskDone = 1, Hours = 10 });
-                s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = "写作/汇报", TaskTotal = 5, TaskDone = 2, Hours = 15 });
-                s.Categories.Add(new Category { Id = Guid.NewGuid().ToString("N"), Name = "组会/讨论", TaskTotal = 6, TaskDone = 1, Hours = 6 });
-            }
         }
 
         private void Persist()
@@ -716,9 +649,9 @@ namespace SRLogbook
             sidebar.BackColor = Theme.Navy;
             Controls.Add(sidebar);
 
-            Label brand = new Label();
-            brand.Text = "SR";
-            brand.Font = new Font("Times New Roman", 22f, FontStyle.Bold);
+            Label brand = brandMark = new Label();
+            brand.Text = "SRP";
+            brand.Font = new Font("Segoe UI", 12.5f, FontStyle.Bold);
             brand.ForeColor = Color.FromArgb(120, 170, 230);
             brand.BackColor = Theme.Navy;
             brand.SetBounds(22, 22, 60, 36);
@@ -737,16 +670,16 @@ namespace SRLogbook
             langButton.Click += delegate { ToggleLanguage(); };
             sidebar.Controls.Add(langButton);
 
-            Label title = new Label();
-            title.Text = "SRPRecorder2027";
-            title.Font = Theme.FB(11f);
+            Label title = brandTitle = new Label();
+            title.Text = "Recorder";
+            title.Font = Theme.FB(10.1f);
             title.ForeColor = Color.White;
             title.BackColor = Theme.Navy;
             title.SetBounds(22, 62, 190, 48);
             sidebar.Controls.Add(title);
 
-            Panel divider = new Panel();
-            divider.BackColor = Color.FromArgb(48, 62, 92);
+            Panel divider = sideRule = new Panel();
+            divider.BackColor = Color.FromArgb(55, 74, 101);
             divider.SetBounds(22, 118, 188, 1);
             sidebar.Controls.Add(divider);
 
@@ -771,7 +704,7 @@ namespace SRLogbook
             avatarPanel.Paint += delegate(object s, PaintEventArgs e)
             {
                 e.Graphics.SmoothingMode = System.Drawing.Drawing2D.SmoothingMode.AntiAlias;
-                string initial = "?";
+                string initial = Program.LocalOnly ? "L" : "";
                 string who = !string.IsNullOrEmpty(sessionLogin) ? sessionLogin : savedLoginName;
                 if (!string.IsNullOrEmpty(who)) initial = who.Substring(0, 1).ToUpperInvariant();
                 using (SolidBrush b = new SolidBrush(string.IsNullOrEmpty(who) ? Color.FromArgb(64, 78, 104) : Theme.Accent))
@@ -780,8 +713,19 @@ namespace SRLogbook
                 {
                     sf.Alignment = StringAlignment.Center;
                     sf.LineAlignment = StringAlignment.Center;
-                    using (Font fnt = Theme.FB(13f))
-                        e.Graphics.DrawString(initial, fnt, Brushes.White, new RectangleF(0, 0, avatarPanel.Width, avatarPanel.Height), sf);
+                    if (initial.Length == 0)
+                    {
+                        using (Pen silhouette = new Pen(Color.FromArgb(215, 227, 245), Ui.S(1) + 0.5f))
+                        {
+                            e.Graphics.DrawEllipse(silhouette, Ui.S(13), Ui.S(8), Ui.S(8), Ui.S(8));
+                            e.Graphics.DrawArc(silhouette, Ui.S(9), Ui.S(19), Ui.S(16), Ui.S(14), 180, 180);
+                        }
+                    }
+                    else
+                    {
+                        using (Font fnt = Theme.FB(12f))
+                            e.Graphics.DrawString(initial, fnt, Brushes.White, new RectangleF(0, 0, avatarPanel.Width, avatarPanel.Height), sf);
+                    }
                 }
             };
             loginPanel.Controls.Add(avatarPanel);
@@ -801,20 +745,14 @@ namespace SRLogbook
             loginPanel.Controls.Add(loginHintLabel);
 
             loginTokenBox = new TextBox();
-            loginTokenBox.Font = Theme.F(8.8f);
+            loginTokenBox.Font = Theme.F(10f);
+            loginTokenBox.AccessibleName = "GitHub token";
             loginTokenBox.UseSystemPasswordChar = true;
             loginTokenBox.ShortcutsEnabled = true;
             loginTokenBox.SetBounds(0, 50, 132, 26);
-            // WinForms blocks Ctrl+C on password fields; copy the selection ourselves.
             loginTokenBox.KeyDown += delegate(object s, KeyEventArgs e)
             {
-                if (e.Control && e.KeyCode == Keys.C)
-                {
-                    e.SuppressKeyPress = true;
-                    string picked = loginTokenBox.SelectedText;
-                    if (string.IsNullOrEmpty(picked)) return;
-                    try { Clipboard.SetText(picked); } catch { }
-                }
+                if (e.KeyCode == Keys.Enter) { e.SuppressKeyPress = true; SignIn(); }
             };
             loginPanel.Controls.Add(loginTokenBox);
 
@@ -831,7 +769,7 @@ namespace SRLogbook
             loginShowButton.Click += delegate
             {
                 loginTokenBox.UseSystemPasswordChar = !loginTokenBox.UseSystemPasswordChar;
-                loginShowButton.Text = loginTokenBox.UseSystemPasswordChar ? "显示 / Show" : "隐藏 / Hide";
+                loginShowButton.Text = Lang.T(loginTokenBox.UseSystemPasswordChar ? "显示 / Show" : "隐藏 / Hide");
             };
             loginPanel.Controls.Add(loginShowButton);
 
@@ -913,7 +851,7 @@ namespace SRLogbook
 
             updateButton = new Button();
             updateButton.Text = "检查更新 / Check updates";
-            updateButton.Font = Theme.F(8.6f);
+            updateButton.Font = Theme.F(8.2f);
             updateButton.FlatStyle = FlatStyle.Flat;
             updateButton.FlatAppearance.BorderColor = Color.FromArgb(90, 106, 134);
             updateButton.FlatAppearance.BorderSize = 1;
@@ -932,22 +870,14 @@ namespace SRLogbook
             versionLabel.SetBounds(22, 0, 190, 16);
             sidebar.Controls.Add(versionLabel);
 
-            Label foot = new Label();
-            foot.Text = "Synchrotron Radiation\r\nProject 2027";
-            foot.Font = Theme.F(8f);
-            foot.ForeColor = Color.FromArgb(120, 136, 164);
-            foot.BackColor = Theme.Navy;
-            foot.SetBounds(22, 620, 190, 42);
-            foot.Anchor = AnchorStyles.Left | AnchorStyles.Bottom;
-            sidebar.Controls.Add(foot);
-
-            sidebar.Resize += delegate
-            {
-                foot.Top = sidebar.Height - Ui.S(62);
-                versionLabel.Top = foot.Top - Ui.S(20);
-                updateButton.Top = versionLabel.Top - Ui.S(38);
-                loginPanel.Top = Math.Max(320, updateButton.Top - loginPanel.Height - Ui.S(8));
-            };
+            brandCaption = new Label();
+            brandCaption.Text = "Synchrotron Project 2027";
+            brandCaption.Font = Theme.F(8.1f);
+            brandCaption.ForeColor = Color.FromArgb(164, 184, 213);
+            brandCaption.BackColor = Theme.Navy;
+            sidebar.Controls.Add(brandCaption);
+            sidebar.AutoScroll = true;
+            sidebar.Resize += delegate { if (uiReady) LayoutRail(); };
         }
 
         private bool RequireLogin(string caption)
@@ -981,6 +911,7 @@ namespace SRLogbook
                 progList.Columns[1].Text = Lang.T("大小 / Size");
                 progList.Columns[2].Text = Lang.T("修改 / Modified");
             }
+            if (pageIndex == 3) RefreshProgressFiles();
             LayoutActivePage();
         }
 
@@ -1001,11 +932,11 @@ namespace SRLogbook
 
         private void RefreshSavedLogin()
         {
-            savedLoginExists = RememberedLogin.Exists();
+            savedLoginExists = !Program.LocalOnly && RememberedLogin.Exists();
             savedLoginName = savedLoginExists ? RememberedLogin.SavedLogin() : null;
             if (savedLoginExists && string.IsNullOrEmpty(savedLoginName))
             {
-                RememberedLogin.Delete(appDir);
+                // A temporary credential-store read failure is not a request to erase a saved sign-in.
                 savedLoginExists = false;
             }
             if (!savedLoginExists) { savedLoginName = null; useTokenMode = false; }
@@ -1019,7 +950,7 @@ namespace SRLogbook
             loginNameLabel.Text = signed ? sessionLogin : (saved ? savedLoginName : "未登录 / Not signed in");
             loginHintLabel.Text = signed
                 ? "已登录 / Signed in"
-                : (saved ? "6 位 PIN 解锁 / Unlock with PIN" : "输入密钥登录 / Sign in");
+                : (saved ? "6 位 PIN 解锁 / Unlock with PIN" : "GitHub 访问令牌 / GitHub token");
             if (loginTokenBox != null) loginTokenBox.Visible = !signed && !saved;
             if (loginShowButton != null) loginShowButton.Visible = !signed && !saved;
             if (rememberCheck != null) rememberCheck.Visible = !signed && !saved;
@@ -1030,33 +961,44 @@ namespace SRLogbook
             if (forgetButton != null) forgetButton.Visible = saved;
             if (usePinButton != null) usePinButton.Visible = !signed && useTokenMode && savedLoginExists;
             if (logoutButton != null) logoutButton.Visible = signed;
+            if (Program.LocalOnly)
+            {
+                loginNameLabel.Text = "本机模式 / Local mode";
+                loginHintLabel.Text = "常规启动可登录 / Relaunch to sign in";
+                foreach (Control item in new Control[] { loginTokenBox, loginShowButton, rememberCheck, loginButton,
+                    loginPinBox, unlockButton, useTokenButton, forgetButton, usePinButton, logoutButton })
+                    if (item != null) item.Visible = false;
+                if (updateButton != null) { updateButton.Enabled = false; updateButton.Visible = false; }
+            }
             if (helpEditor != null) helpEditor.ReadOnly = !signed;
             if (avatarPanel != null) avatarPanel.Invalidate();
+            if (loginShowButton != null && loginTokenBox != null)
+                loginShowButton.Text = loginTokenBox.UseSystemPasswordChar ? "显示 / Show" : "隐藏 / Hide";
+            if (loginPanel != null) Lang.Apply(loginPanel);
+            if (uiReady) ReflowWorkspace();
             UpdateGithubState();
             UpdateSyncActionState();
         }
 
         private async void SignIn()
         {
-            if (loginButton == null || !loginButton.Enabled) return;
+            if (Program.LocalOnly || loginButton == null || !loginButton.Enabled) return;
             string token = CleanToken(loginTokenBox.Text);
             if (token.Length == 0)
             {
                 Msg.Show("请先粘贴你的 GitHub 访问密钥 / Paste your GitHub token first.", "登录");
                 return;
             }
-            loginButton.Enabled = false;
+            authBusy = true; UpdateActionGates();
             loginHintLabel.Text = "正在验证… / Checking…";
             try
             {
                 string login = await Task.Run(() => GitHubSync.GetUserLogin(token));
+                if (!(await EnsureTeamDestination(token))) { UpdateLoginUi(); return; }
                 sessionToken = token;
                 sessionLogin = login;
-                loginTokenBox.Text = "";
-                UpdateLoginUi();
-                RefreshTeamPage();
-                RefreshNews();
-                StartNewsTimer();
+                authBusy = false;
+                CompletedSignIn();
                 if (rememberCheck.Checked) SaveLoginWithPin(login, token);
             }
             catch (Exception ex)
@@ -1066,7 +1008,7 @@ namespace SRLogbook
                 UpdateLoginUi();
                 Msg.Show("登录失败 / Sign-in failed: " + ex.Message, "登录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { loginButton.Enabled = true; Lang.Apply(this); }
+            finally { authBusy = false; UpdateActionGates(); Lang.Apply(this); }
         }
 
         /// <summary>首次使用令牌登录后，可选地设置 6 位 PIN 并把登录保存在系统凭据库。</summary>
@@ -1093,7 +1035,7 @@ namespace SRLogbook
 
         private async void UnlockSaved()
         {
-            if (!savedLoginExists || string.IsNullOrEmpty(savedLoginName) || unlockButton == null || !unlockButton.Enabled) return;
+            if (Program.LocalOnly || !savedLoginExists || string.IsNullOrEmpty(savedLoginName) || unlockButton == null || !unlockButton.Enabled) return;
             string pin = (loginPinBox.Text ?? "").Trim();
             if (!RememberedLogin.ValidPin(pin))
             {
@@ -1101,7 +1043,7 @@ namespace SRLogbook
                 loginPinBox.Focus();
                 return;
             }
-            unlockButton.Enabled = false;
+            authBusy = true; UpdateActionGates();
             loginHintLabel.Text = "正在解锁… / Unlocking…";
             try
             {
@@ -1128,19 +1070,18 @@ namespace SRLogbook
                     return;
                 }
                 RememberedLogin.ResetFailures(appDir);
+                if (!(await EnsureTeamDestination(saved.Token))) { UpdateLoginUi(); return; }
                 sessionToken = saved.Token;
                 sessionLogin = saved.Login;
                 useTokenMode = false;
-                UpdateLoginUi();
-                RefreshTeamPage();
-                RefreshNews();
-                StartNewsTimer();
+                authBusy = false;
+                CompletedSignIn();
             }
             catch (Exception ex)
             {
                 Msg.Show("解锁失败 / Unlock failed: " + ex.Message, "登录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
-            finally { unlockButton.Enabled = true; Lang.Apply(this); }
+            finally { authBusy = false; UpdateActionGates(); Lang.Apply(this); }
         }
 
         private void ForgetSaved()
@@ -1156,9 +1097,7 @@ namespace SRLogbook
         private void SignOut()
         {
             if (Msg.Show("退出登录将直接关闭程序，确定退出？", "退出登录", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
-            sessionToken = null;
-            sessionLogin = null;
-            UpdateLoginUi();
+            // Mutate credentials only once FormClosing accepts the close (unsent drafts may cancel).
             Close();
         }
 
@@ -1198,7 +1137,7 @@ namespace SRLogbook
             bWs.ForeColor = Theme.TextMain;
             bWs.Cursor = Cursors.Hand;
             bWs.SetBounds(header.Width - 560, 24, 270, 40);
-            bWs.Anchor = AnchorStyles.Top | AnchorStyles.Right;
+            bWs.Anchor = AnchorStyles.Top | AnchorStyles.Left;
             bWs.Click += delegate { ChangeWorkspace(); };
             header.Controls.Add(bWs);
 
@@ -1213,8 +1152,8 @@ namespace SRLogbook
             bOpen.ForeColor = Theme.TextMain;
             bOpen.Cursor = Cursors.Hand;
             bOpen.SetBounds(header.Width - 276, 24, 248, 40);
-            bOpen.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-            bOpen.Click += delegate { OpenPath(projectRoot); };
+            bOpen.Anchor = AnchorStyles.Top | AnchorStyles.Left;
+            bOpen.Click += delegate { OpenProgressFolder(); };
             header.Controls.Add(bOpen);
 
             // 窄窗口下标题不能压在右侧按钮下面：按剩余宽度收窄并省略。
@@ -1222,24 +1161,9 @@ namespace SRLogbook
             LayoutHeader();
         }
 
-        private void LayoutHeader()
-        {
-            if (header == null || lblHeaderTitle == null || btnWorkspaceHeader == null || btnOpenWorkspaceHeader == null) return;
-            bool showWorkspaceActions = pageIndex == 0;
-            btnWorkspaceHeader.Visible = showWorkspaceActions;
-            btnOpenWorkspaceHeader.Visible = showWorkspaceActions;
-            int reserved = showWorkspaceActions
-                ? btnWorkspaceHeader.Width + btnOpenWorkspaceHeader.Width + Ui.S(28 + 14 + 26)
-                : Ui.S(56);
-            lblHeaderTitle.Width = Math.Max(Ui.S(120), header.ClientSize.Width - reserved - Ui.S(28));
-        }
+        private void LayoutHeader() { LayoutTopBar(); }
 
-        private void LayoutActivePage()
-        {
-            if (pages == null || pageIndex < 0 || pageIndex >= pages.Length) return;
-            if (pageIndex == 1) LayoutPostsPage(pages[1]);
-            else if (pageIndex == 4) LayoutSyncPage(pages[4], syncCard);
-        }
+        private void LayoutActivePage() { ReflowWorkspace(); }
 
         private void BuildPages()
         {
@@ -1517,7 +1441,7 @@ namespace SRLogbook
             t.AutoEllipsis = true;
             t.SetBounds(2, 46, 900, 22);
             top.Controls.Add(t);
-            top.Resize += delegate { t.Width = Math.Max(Ui.S(80), top.ClientSize.Width - Ui.S(8)); h.Width = Math.Max(Ui.S(80), top.ClientSize.Width - Ui.S(8)); };
+            DrawRule(top);
 
             // 用户 2026-11-05 要求：竖排文件夹列表 + 右侧文件列表（可滚动），取代横排卡片。
             Panel body = new Panel();
@@ -1566,17 +1490,6 @@ namespace SRLogbook
             refsLocateButton.Click += delegate { LocateRefsSelection(); };
             DisabledLook(refsLocateButton);
             head.Controls.Add(refsLocateButton);
-            head.Resize += delegate
-            {
-                int w = head.ClientSize.Width;
-                int bw = Math.Max(Ui.S(110), TextRenderer.MeasureText(refsLocateButton.Text, refsLocateButton.Font).Width + Ui.S(28));
-                int ow = Math.Max(Ui.S(110), TextRenderer.MeasureText(refsOpenButton.Text, refsOpenButton.Font).Width + Ui.S(28));
-                refsLocateButton.SetBounds(Math.Max(0, w - bw - Ui.S(4)), Ui.S(12), bw, Ui.S(34));
-                refsOpenButton.SetBounds(Math.Max(0, refsLocateButton.Left - ow - Ui.S(8)), Ui.S(12), ow, Ui.S(34));
-                int textWidth = Math.Max(Ui.S(80), refsOpenButton.Left - Ui.S(12));
-                refsFolderTitle.Width = textWidth; refsFolderPath.Width = textWidth;
-            };
-
             refsFiles = new ListView();
             refsFiles.Dock = DockStyle.Fill;
             refsFiles.View = View.Details;
@@ -1592,10 +1505,13 @@ namespace SRLogbook
             refsFiles.DoubleClick += delegate { OpenRefsSelection(); };
             refsFiles.Resize += delegate
             {
-                int w = Math.Max(Ui.S(300), refsFiles.ClientSize.Width);
-                refsFiles.Columns[1].Width = Ui.S(150); refsFiles.Columns[2].Width = Ui.S(90); refsFiles.Columns[3].Width = Ui.S(160);
-                refsFiles.Columns[0].Width = Math.Max(Ui.S(140), w - Ui.S(400) - Ui.S(4));
+                int w = Math.Max(1, refsFiles.ClientSize.Width - Dip(6));
+                refsFiles.Columns[1].Width = Math.Min(Dip(160), w / 5);
+                refsFiles.Columns[2].Width = Math.Min(Dip(96), w / 6);
+                refsFiles.Columns[3].Width = Math.Min(Dip(165), w / 3);
+                refsFiles.Columns[0].Width = Math.Max(1, w - refsFiles.Columns[1].Width - refsFiles.Columns[2].Width - refsFiles.Columns[3].Width);
             };
+            refsFiles.SelectedIndexChanged += delegate { refsOpenButton.Enabled = refsFiles.SelectedItems.Count > 0; };
 
             refsEmpty = new Label();
             refsEmpty.Dock = DockStyle.Fill;
@@ -1605,13 +1521,53 @@ namespace SRLogbook
             refsEmpty.BackColor = Color.White;
             refsEmpty.Visible = false;
 
-            right.Controls.Add(refsFiles);
-            right.Controls.Add(refsEmpty);
             right.Controls.Add(head);
             body.Controls.Add(right);
             body.Controls.Add(refsFolders);
-            page.Controls.Add(body);
-            page.Controls.Add(top);
+            // A single Fill container avoids hidden ListView/empty-state siblings
+            // incorrectly reclaiming space under the action bar when swapped.
+            Panel listing = new Panel { Dock = DockStyle.Fill };
+            listing.Controls.Add(refsFiles);
+            listing.Controls.Add(refsEmpty);
+            right.Controls.Add(listing); listing.BringToFront();
+            page.Controls.Add(body); body.BringToFront();
+            bool arrangingRefs = false;
+            layoutReferencesPanel = delegate
+            {
+                if (arrangingRefs || !uiReady) return;
+                arrangingRefs = true;
+                try
+                {
+                    int pad = Dip(page.Width < Dip(650) ? 12 : 18), gap = Dip(8);
+                    page.Padding = new Padding(pad, 0, pad, pad);
+                    int available = Math.Max(1, page.ClientSize.Width - 2 * pad);
+                    FitLabel(h, 0, pad, available, Dip(27));
+                    FitLabel(t, 0, h.Bottom + Dip(3), available, WrappedHeight(t, available, 22));
+                    top.Height = t.Bottom + Dip(10);
+                    int folderWidth = Math.Max(Dip(130), Math.Min(Dip(222), available / 3));
+                    refsFolders.Width = folderWidth;
+                    refsFolders.ItemHeight = Math.Min(255, Dip(54));
+                    right.Padding = new Padding(pad, 0, 0, 0);
+                    int w = Math.Max(1, available - folderWidth - pad);
+                    int bw = Math.Min((w - gap) / 2, Math.Max(MinimumButton(refsOpenButton, 105), MinimumButton(refsLocateButton, 105)));
+                    bool stack = w - 2 * bw - 2 * gap < Dip(180);
+                    int actionX = stack ? 0 : w - 2 * bw - gap;
+                    int titleW = stack ? w : actionX - gap;
+                    FitLabel(refsFolderTitle, 0, Dip(10), titleW, Dip(26));
+                    FitLabel(refsFolderPath, 0, refsFolderTitle.Bottom, titleW, Dip(22));
+                    int y = stack ? refsFolderPath.Bottom + Dip(4) : Dip(15);
+                    Place(refsOpenButton, actionX, y, bw, Dip(33));
+                    Place(refsLocateButton, refsOpenButton.Right + gap, y, bw, Dip(33));
+                    head.Height = Math.Max(refsFolderPath.Bottom, refsLocateButton.Bottom) + Dip(10);
+                    refsOpenButton.Enabled = refsFiles.SelectedItems.Count > 0;
+                    refsEmpty.AutoEllipsis = true;
+                    refsEmpty.Padding = new Padding(Dip(6));
+                    refsFolders.Invalidate();
+                }
+                finally { arrangingRefs = false; }
+            };
+            page.Resize += delegate { layoutReferencesPanel(); };
+            page.VisibleChanged += delegate { if (page.Visible) layoutReferencesPanel(); };
             return page;
         }
 
@@ -1653,8 +1609,12 @@ namespace SRLogbook
             if (selected) using (SolidBrush bar = new SolidBrush(Theme.Accent)) e.Graphics.FillRectangle(bar, e.Bounds.X, e.Bounds.Y, Ui.S(4), e.Bounds.Height);
             Rectangle title = new Rectangle(e.Bounds.X + Ui.S(16), e.Bounds.Y + Ui.S(7), e.Bounds.Width - Ui.S(24), Ui.S(22));
             Rectangle sub = new Rectangle(title.X, e.Bounds.Y + Ui.S(28), title.Width, Ui.S(18));
-            TextRenderer.DrawText(e.Graphics, Lang.En ? item.En : item.Zh, selected ? Theme.FB(9.6f) : Theme.F(9.6f), title, selected ? Theme.Navy : Theme.TextMain, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
-            TextRenderer.DrawText(e.Graphics, item.Count + (Lang.En ? " file(s)" : " 个文件"), Theme.F(8.2f), sub, Theme.TextMuted, TextFormatFlags.EndEllipsis | TextFormatFlags.NoPrefix);
+            using (Font name = selected ? Theme.FB(9.6f) : Theme.F(9.6f))
+            using (Font meta = Theme.F(8.2f))
+            {
+                TextRenderer.DrawText(e.Graphics, Lang.En ? item.En : item.Zh, name, title, selected ? Theme.Navy : Theme.TextMain, TextFormatFlags.EndEllipsis | SingleLine);
+                TextRenderer.DrawText(e.Graphics, item.Count + (Lang.En ? (item.Count == 1 ? " file" : " files") : " 个文件"), meta, sub, Theme.TextMuted, TextFormatFlags.EndEllipsis | SingleLine);
+            }
         }
 
         private void LayoutRefsPage() { RebuildRefs(); }
@@ -1718,7 +1678,7 @@ namespace SRLogbook
             refsEmpty.Text = Lang.En ? folder.EmptyEn : folder.EmptyZh;
             refsEmpty.Visible = files.Count == 0;
             refsFiles.Visible = files.Count > 0;
-            if (refsOpenButton != null) refsOpenButton.Enabled = files.Count > 0;
+            if (refsOpenButton != null) refsOpenButton.Enabled = refsFiles.SelectedItems.Count > 0;
         }
 
         private void OpenRefsSelection()
@@ -1815,7 +1775,17 @@ namespace SRLogbook
                 catch { helpEditor.Text = Lang.HelpText(); }
             }
             else helpEditor.Text = Lang.HelpText();
-            helpEditor.TextChanged += delegate { helpDirty = true; };
+            helpEditor.MaxLength = 1000000;
+            if (File.Exists(local))
+            {
+                try
+                {
+                    helpBaseline = File.ReadAllText(Path.Combine(appDir, "help_origin.sha256")).Trim();
+                }
+                catch { helpBaseline = ""; } // A draft from an older build is never auto-replaced.
+                helpDirty = HelpHash(helpEditor.Text) != helpBaseline;
+            }
+            helpEditor.TextChanged += delegate { helpDirty = true; ++helpEditRevision; };
 
             page.Controls.Add(helpEditor);
             page.Controls.Add(helpToolbar);
@@ -1850,68 +1820,98 @@ namespace SRLogbook
             return b;
         }
 
-        private async void UploadHelp()
+        private string helpBaseline;
+        private int helpEditRevision;
+        private bool helpLoading;
+
+        private static string HelpHash(string value)
         {
-            if (string.IsNullOrEmpty(sessionToken)) { Msg.Show("请先在左下角登录 GitHub 账号。", "使用说明"); return; }
-            string text = helpEditor.Text;
-            if (string.IsNullOrWhiteSpace(text)) { Msg.Show("使用说明不能为空。", "使用说明"); return; }
-            SyncConfig c = GitHubSync.LoadConfig(appDir);
-            string token = sessionToken, login = sessionLogin;
-            try
-            {
-                string sha = null;
-                await Task.Run(() => GitHubSync.GetFile(c.owner, c.repo, "help/help.md", c.branch, token, out sha));
-                await Task.Run(() => GitHubSync.PutFile(c.owner, c.repo, "help/help.md", c.branch, token, text, sha));
-                File.WriteAllText(Path.Combine(appDir, "help_local.md"), text, new UTF8Encoding(false));
-                helpDirty = false;
-                Msg.Show("已上传；所有成员登录后都会读到这一版。", "使用说明");
-            }
-            catch (Exception ex) { Msg.Show("上传失败：" + ex.Message, "使用说明"); }
+            using (var hash = System.Security.Cryptography.SHA256.Create())
+                return BitConverter.ToString(hash.ComputeHash(Encoding.UTF8.GetBytes(HelpEditorText(value)))).Replace("-", "");
         }
 
         private void SaveHelpDraft()
         {
             string path = Path.Combine(appDir, "help_local.md");
-            string temporary = path + ".tmp";
-            File.WriteAllText(temporary, helpEditor.Text, new UTF8Encoding(false));
-            if (File.Exists(path)) File.Replace(temporary, path, path + ".bak", true);
-            else File.Move(temporary, path);
+            if (!File.Exists(path) || File.ReadAllText(path, Encoding.UTF8) != helpEditor.Text)
+                SyncData.WriteAtomic(path, helpEditor.Text);
+        }
+
+        private void RememberRemoteHelp(string remote)
+        {
+            // Record the version actually sent or retrieved, not a newer in-flight edit.
+            helpBaseline = HelpHash(remote);
+            helpDirty = HelpHash(helpEditor.Text) != helpBaseline;
+            SaveHelpDraft();
+            SyncData.WriteAtomic(Path.Combine(appDir, "help_origin.sha256"), helpBaseline);
+        }
+
+        private async void UploadHelp()
+        {
+            if (RemoteBusy || helpLoading || !RequireLogin("使用说明")) return;
+            string text = helpEditor.Text;
+            if (string.IsNullOrWhiteSpace(text)) { Msg.Show("使用说明不能为空。 / Help cannot be empty.", "使用说明"); return; }
+            SyncConfig c = GitHubSync.LoadConfig(appDir);
+            string token = sessionToken;
+            helpBusy = true; UpdateActionGates();
+            bool sent = false;
+            try
+            {
+                SaveHelpDraft();
+                string sha = null;
+                string remote = await Task.Run(() => GitHubSync.GetFile(c.owner, c.repo, "help/help.md", c.branch, token, out sha));
+                if (remote != null && HelpHash(remote) != HelpHash(text) && HelpHash(remote) != helpBaseline)
+                {
+                    if (Msg.Show("团队说明与上次读取的版本不同，仍要用当前稿件替换？ / The team version has changed. Replace it with this draft?",
+                        "使用说明", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
+                }
+                if (remote == null || HelpHash(remote) != HelpHash(text))
+                    await Task.Run(() => GitHubSync.PutFile(c.owner, c.repo, "help/help.md", c.branch, token, text, sha));
+                sent = true;
+                RememberRemoteHelp(text);
+                Msg.Show(helpDirty ? "已上传，之后的修改保留为本地草稿。 / Uploaded. Newer edits remain a local draft."
+                    : "团队说明已更新。 / Team help is up to date.", "使用说明");
+            }
+            catch (Exception ex)
+            {
+                Msg.Show(Lang.T(sent ? "上传成功，本地保存失败： / Uploaded, but local save failed: "
+                    : "上传失败： / Upload failed: ") + ex.Message, "使用说明");
+            }
+            finally { helpBusy = false; if (!IsDisposed) UpdateActionGates(); }
         }
 
         private async void LoadHelpFromGitHub(bool manual)
         {
-            if (helpEditor == null) return;
+            if (helpEditor == null || helpLoading || helpBusy || updateBusy || string.IsNullOrEmpty(sessionToken)) return;
             if (helpDirty && (!manual || Msg.Show("读取云端将替换当前草稿，继续？ / Replace the current draft with cloud help?", "使用说明", MessageBoxButtons.YesNo) != DialogResult.Yes)) return;
-            string before = helpEditor.Text;
-            if (string.IsNullOrEmpty(sessionToken))
-            {
-                if (manual) Msg.Show("请先在左下角登录 GitHub 账号。", "使用说明");
-                return;
-            }
+            int revision = helpEditRevision;
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             string token = sessionToken;
+            helpLoading = true; UpdateActionGates();
             try
             {
                 string sha = null;
                 string text = await Task.Run(() => GitHubSync.GetFile(c.owner, c.repo, "help/help.md", c.branch, token, out sha));
+                if (!IsCurrentSession(token) || revision != helpEditRevision || updateBusy) return;
                 if (string.IsNullOrEmpty(text))
                 {
-                    if (manual) Msg.Show("云端还没有上传过使用说明。", "使用说明");
+                    if (manual) Msg.Show("云端还没有上传过使用说明。 / No shared help yet.", "使用说明");
                     return;
                 }
-                if (IsDisposed || helpEditor.Text != before) return;
                 helpEditor.Text = HelpEditorText(text);
-                helpDirty = false;
-                SaveHelpDraft();
-                if (manual) Msg.Show("已读取云端使用说明。", "使用说明");
+                RememberRemoteHelp(text);
+                if (manual) Msg.Show("已读取云端使用说明。 / Team help loaded.", "使用说明");
             }
-            catch (Exception ex) { if (manual) Msg.Show("读取失败：" + ex.Message, "使用说明"); }
+            catch (Exception ex) { if (manual && IsCurrentSession(token)) Msg.Show("读取失败：" + ex.Message, "使用说明"); }
+            finally { helpLoading = false; if (!IsDisposed) UpdateActionGates(); }
         }
 
         /// <summary>应用内更新：从公开 Release 下载、校验并在重启后替换程序文件；不触碰用户数据。</summary>
         private async void CheckForUpdates()
         {
-            if (syncBusy || teamLoading) { Msg.Show("请等待当前操作完成。/ Wait for the current operation to finish.", "检查更新"); return; }
+            if (Program.LocalOnly) return;
+            if (RemoteBusy || historyBusy) return;
+            updateBusy = true; UpdateActionGates();
             Cursor = Cursors.WaitCursor;
             try
             {
@@ -1946,7 +1946,9 @@ namespace SRLogbook
                         return;
                     }
                     if (Msg.Show("更新已下载并通过 SHA-256 校验。现在关闭程序并安装？安装后会自动重新打开。 / The update is downloaded and verified. Close and install now? The app reopens automatically.", "检查更新", MessageBoxButtons.YesNo, MessageBoxIcon.Question) != DialogResult.Yes) return;
+                    if (!PrepareExit()) return;
                     Updater.ApplyAndRestart(form.Source, appDir, Application.ExecutablePath);
+                    updateRestart = true;
                 }
                 Close();
             }
@@ -1956,7 +1958,7 @@ namespace SRLogbook
                 if (Msg.Show("检查更新失败 / Update failed: " + ex.Message + "\n\n要用浏览器打开发布页手动下载吗？ / Open the release page to download manually?", "检查更新", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) == DialogResult.Yes)
                     OpenReleasePage();
             }
-            finally { Cursor = Cursors.Default; }
+            finally { updateBusy = false; if (!IsDisposed) { UpdateActionGates(); Cursor = Cursors.Default; } }
         }
 
         /// <summary>只打开本仓库的公开发布页（固定地址），用于更新失败时手动下载。</summary>
@@ -1984,18 +1986,8 @@ namespace SRLogbook
         {
             if (idx < 0 || idx >= pages.Length) throw new ArgumentOutOfRangeException("idx");
             if (saveTimer != null && saveTimer.Enabled) { saveTimer.Stop(); SaveCurrent(); }
-            if (idx == 2 && string.IsNullOrEmpty(sessionToken))
-            {
-                if (interactive) Msg.Show("请先在左下角登录 GitHub 账号，再查看参考文献与资料。", "参考文献与资料");
-                idx = 0;
-            }
             if (idx == 5 && helpEditor != null && !helpDirty)
                 LoadHelpFromGitHub(false);
-            if (idx == 4 && !Directory.Exists(LoadProgressFolder()))
-            {
-                if (interactive) Msg.Show("请先在“本地记录”选择文件夹，否则无法进入进度同步。", "本地记录");
-                idx = 3;
-            }
             pageIndex = idx;
             LayoutHeader();
             if (uiReady) LayoutActivePage();
@@ -2011,9 +2003,10 @@ namespace SRLogbook
             if (idx == 0) RefreshTeamPage();
             if (idx == 1) RefreshPostsPage();
             if (idx == 2) RebuildRefs();
-            if (idx == 3 && txtProgPath != null) { txtProgPath.Text = LoadProgressFolder(); RefreshProgressFiles(); }
+            if (idx == 3 && txtProgPath != null) RefreshProgressFiles();
             if (idx == 4) RefreshSyncPage();
             Lang.Apply(this);
+            ReflowWorkspace();
         }
 
         /* ---------- 栏目未读红点：有变化亮红点，进入栏目即清除 ---------- */
@@ -2066,7 +2059,7 @@ namespace SRLogbook
                 int idx = kv.Key;
                 if (idx < 0 || idx >= navs.Length || navs[idx] == null) continue;
                 string seen;
-                if (!newsSeen.TryGetValue(idx, out seen))
+                if (!newsSeen.TryGetValue(idx, out seen) || (idx == pageIndex && seen != kv.Value))
                 {
                     // 第一次运行不亮，先把当前状态记为已读，避免一登录满屏红点。
                     newsSeen[idx] = kv.Value;
@@ -2084,13 +2077,14 @@ namespace SRLogbook
         /// </summary>
         private async void RefreshNews()
         {
-            if (string.IsNullOrEmpty(sessionToken) || string.IsNullOrEmpty(sessionLogin)) return;
+            if (newsBusy || string.IsNullOrEmpty(sessionToken) || string.IsNullOrEmpty(sessionLogin)) return;
+            newsBusy = true;
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             string token = sessionToken, login = sessionLogin;
             Dictionary<int, string> sig = new Dictionary<int, string>();
             try
             {
-                List<PostItem> posts = await Task.Run(() => Posts.List(c.owner, c.repo, c.branch, token));
+                List<PostItem> posts = await Task.Run(() => Posts.ListHeaders(c.owner, c.repo, c.branch, token));
                 List<string> read = await Task.Run(() => Posts.ReadIds(c.owner, c.repo, c.branch, token, login));
                 int unread = 0;
                 string newest = "-";
@@ -2114,10 +2108,12 @@ namespace SRLogbook
                 sig[0] = "team:" + string.Join(",", members.ToArray());
                 sig[1] = "posts:" + unread + "|" + newest;
                 sig[2] = "refs:" + libraries;
-                sig[3] = "progress:" + LocalFolderSignature();
+                sig[3] = "progress:" + await Task.Run(() => LocalFolderSignature());
                 sig[5] = "help:" + helpSha;
             }
             catch { return; }
+            finally { newsBusy = false; }
+            if (!IsCurrentSession(token)) return;
             newsNow.Clear();
             foreach (KeyValuePair<int, string> kv in sig) newsNow[kv.Key] = kv.Value;
             ApplyBadges();
@@ -2142,11 +2138,10 @@ namespace SRLogbook
                 if (string.IsNullOrEmpty(folder) || !Directory.Exists(folder)) return "none";
                 int n = 0;
                 long ticks = 0;
-                foreach (string sub in new string[] { "Mat_Local", "Reference" })
+                foreach (string dir in new string[] { folder, AppPaths.ReferenceDir(appDir) })
                 {
-                    string dir = Path.Combine(folder, sub);
                     if (!Directory.Exists(dir)) continue;
-                    foreach (string f in Directory.GetFiles(dir, "*", SearchOption.AllDirectories))
+                    foreach (string f in WorkingFiles.Files(dir, false))
                     {
                         n++;
                         try { long t = File.GetLastWriteTimeUtc(f).Ticks; if (t > ticks) ticks = t; } catch { }
@@ -2638,19 +2633,13 @@ namespace SRLogbook
         protected override void OnHandleCreated(EventArgs e)
         {
             base.OnHandleCreated(e);
-            if (!uiReady) try
-            {
-                this.AutoScaleDimensions = new SizeF(96F, 96F);
-                this.AutoScaleMode = AutoScaleMode.Dpi;
-                this.PerformAutoScale();
-            }
-            catch { }
+            // Reflow in device pixels. Scaling the already fitted window twice
+            // made the minimum size larger than many high-DPI displays.
             uiReady = true;
             LayoutHeader();
             LayoutActivePage();
             if (layoutLog != null) layoutLog();
             LayoutRefsPage();
-            RebuildRefs();
             RebuildCategories();
             RefreshOverview2();
         }
@@ -2662,8 +2651,12 @@ namespace SRLogbook
             base.WndProc(ref m);
             if (dpiChanged && uiReady)
             {
+                Rectangle work = Screen.FromControl(this).WorkingArea;
+                Size min = SizeFromClientSize(new Size(Ui.S(760), Ui.S(490)));
+                MinimumSize = new Size(Math.Min(min.Width, work.Width), Math.Min(min.Height, work.Height));
+                ReflowWorkspace();
                 if (layoutLog != null) layoutLog();
-                LayoutRefsPage(); RebuildRefs(); RebuildCategories(); RefreshOverview2();
+                if (pageIndex == 2) refsFolders.Invalidate();
                 Invalidate(true);
             }
         }
@@ -2731,13 +2724,20 @@ namespace SRLogbook
 
     static class Program
     {
+        internal static bool LocalOnly;
+
         [STAThread]
         static void Main(string[] args)
         {
+            LocalOnly = Array.Exists(args, a => string.Equals(a, "--local-only", StringComparison.OrdinalIgnoreCase));
             Ui.EnableHighDpi();
             Application.EnableVisualStyles();
             bool firstInstance;
-            using (System.Threading.Mutex instance = new System.Threading.Mutex(true, @"Local\SRLogbook_ResearchProgressRecorder", out firstInstance))
+            string instanceName = @"Local\SRLogbook_ResearchProgressRecorder";
+#if SRPREC_OFFLINE_TEST
+            instanceName += "_test_" + Process.GetCurrentProcess().Id;
+#endif
+            using (System.Threading.Mutex instance = new System.Threading.Mutex(true, instanceName, out firstInstance))
             {
                 if (!firstInstance)
                 {
