@@ -10,6 +10,45 @@ import sys
 import tempfile
 import time
 
+def action_issues(start, client):
+    """Detect overlap, complete disappearance or clipping, including nested bars.
+
+    Exclude intentionally inactive notebook pages and hidden account modes, but
+    keep checking a packed/grid-managed row even if the window starves its height.
+    """
+    action_classes={'TButton','TCheckbutton','TRadiobutton','Button','Checkbutton','TEntry'}
+    issues=[]; rectangles=[]
+    selected=str(client.book.select())
+    def visit(widget,ancestors=()):
+        if widget is not start:
+            if widget.winfo_toplevel() is not start: return
+            if widget in client.tabs and str(widget)!=selected: return
+            if not widget.winfo_manager(): return
+        kind=widget.winfo_class()
+        if kind in action_classes:
+            try: text=str(widget.cget('text'))
+            except Exception: text=kind
+            name=text or kind
+            if not widget.winfo_ismapped():
+                issues.append('hidden: '+name)
+                return
+            x,y=widget.winfo_rootx(),widget.winfo_rooty()
+            right,bottom=x+widget.winfo_width(),y+widget.winfo_height()
+            for p in ancestors:
+                x,y=max(x,p.winfo_rootx()),max(y,p.winfo_rooty())
+                right=min(right,p.winfo_rootx()+p.winfo_width())
+                bottom=min(bottom,p.winfo_rooty()+p.winfo_height())
+            min_width=min(44,widget.winfo_reqwidth()) if kind=='TEntry' else widget.winfo_reqwidth()
+            if right-x+4 < min_width or bottom-y+3 < widget.winfo_reqheight():
+                issues.append(f'clipped: {name} {right-x}x{bottom-y} expected {min_width}x{widget.winfo_reqheight()}')
+            for other,ox,oy,orr,ob in rectangles:
+                if min(right,orr)-max(x,ox)>1 and min(bottom,ob)-max(y,oy)>1:
+                    issues.append('overlap: '+other+' / '+name)
+            rectangles.append((name,x,y,right,bottom))
+        for child in widget.winfo_children(): visit(child,ancestors+(widget,))
+    visit(start)
+    return issues
+
 def main():
     p=argparse.ArgumentParser(); p.add_argument('--output',default='ui-captures'); p.add_argument('--label',default='baseline'); p.add_argument('--strict',action='store_true'); a=p.parse_args()
     if sys.platform!='darwin': raise RuntimeError('This capture must run on real macOS')
@@ -66,7 +105,7 @@ def main():
         def capture(name):
             pump()
             target,size=shoot(name,lambda b:b.get('Width',0)>500 and b.get('Height',0)>300,(500,300))
-            manifest['captures'].append({'file':target.name,'pixels':size,'geometry':root.geometry(),'clipped_controls':clipped_controls(root)})
+            manifest['captures'].append({'file':target.name,'pixels':size,'geometry':root.geometry(),'clipped_controls':clipped_controls(root),'action_issues':action_issues(root,client)})
         def capture_dialog(name,win):
             # 弹窗默认尺寸 + 用户可拖到的最小尺寸；两者都检查按钮是否被裁切或挤掉。
             for suffix,size in (('default',None),('min',win.minsize())):
@@ -80,7 +119,7 @@ def main():
                     for child in widget.winfo_children(): collect(child)
                 collect(win)
                 hidden=[str(b.cget('text')) for b in buttons if not b.winfo_ismapped() or b.winfo_height()<b.winfo_reqheight()-2]
-                manifest['captures'].append({'file':target.name,'pixels':pixels,'geometry':win.geometry(),'dialog':True,'hidden_buttons':hidden,'clipped_controls':clipped_controls(win)})
+                manifest['captures'].append({'file':target.name,'pixels':pixels,'geometry':win.geometry(),'dialog':True,'hidden_buttons':hidden,'clipped_controls':clipped_controls(win),'action_issues':action_issues(win,client)})
         def capture_modal(name,open_dialog):
             before=set(root.winfo_children()); errors=[]
             def later():
@@ -125,6 +164,9 @@ def main():
                 client.book.select(index)
                 client.status.set('离线界面预览 / Offline UI preview · sample data')
                 capture(f'{index+1:02d}-{name}-{width}')
+        root.geometry('880x580+30+40')
+        for index in (0,3,4):
+            client.book.select(index); capture('compact-'+names[index])
         root.geometry('1120x760+30+40'); pump(); capture_dialogs('')
         client.toggle_language(); pump()
         for width,height in ((1120,760),(940,640)):
@@ -132,6 +174,9 @@ def main():
             for index,name in enumerate(names):
                 client.book.select(index); client.status.set('Offline UI preview · sample data')
                 capture(f'en-{index+1:02d}-{name}-{width}')
+        root.geometry('880x580+30+40')
+        for index in (0,3,4):
+            client.book.select(index); capture('en-compact-'+names[index])
         root.geometry('1120x760+30+40'); pump(); capture_dialogs('en-')
         root.destroy()
     (out/'capture-manifest.json').write_text(json.dumps(manifest,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -140,6 +185,7 @@ def main():
     issues+=[(c['file'],text) for c in manifest['captures'] for text in c.get('hidden_buttons',[])]
     # 弹窗内的提示文字也不允许被截断（0.2.12 首次原生截图发现撤除参考资料弹窗在最小尺寸截断提示）。
     issues+=[(c['file'],w['text']) for c in manifest['captures'] if c.get('dialog') for w in c['clipped_controls'] if w['class']=='TLabel']
+    issues+=[(c['file'],issue) for c in manifest['captures'] for issue in c.get('action_issues',[])]
     if a.strict and issues: raise RuntimeError('Clipped actions: '+str(issues))
 
 if __name__=='__main__': main()

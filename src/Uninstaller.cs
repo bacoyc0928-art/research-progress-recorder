@@ -10,7 +10,7 @@ namespace SRUninstall
     public static class UninstallCore
     {
         public const string Marker = ".srprec-install";
-        public static readonly string[] DataFiles = { "research_log.json", "workspace.json", "progress.json", "personal.json", "sync_config.json", "localrefs.json", "lang.txt" };
+        public static readonly string[] DataFiles = { "research_log.json", "workspace.json", "progress.json", "personal.json", "sync_config.json", "localrefs.json", "lang.txt", "help_local.md", "help_origin.sha256", "news.json", "pin_fails.txt" };
         private static readonly string[] ProgramNames = {
             "SRPRecorder2027.exe", "卸载SRPRecorder2027.exe", "app.ico", "app.manifest", "app.config", "build.ps1", "package-local.ps1",
             "SRPRecorder2027.exe.config", "卸载SRPRecorder2027.exe.config",

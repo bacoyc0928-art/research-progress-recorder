@@ -1,8 +1,6 @@
-SRPRecorder2027 0.2.15 · 公开测试版
+SRPRecorder2027 0.2.16
 
-本版发布 Windows 与两种 Mac 的本机验收修复：窗口/弹窗布局、成员名单及状态、语言切换、帮助草稿保护、Mac HTTPS 更新证书配置与明确的手动安装回退。
+请完整解压 Windows ZIP 后运行 SRPRecorder2027.exe。升级前请备份原有数据。
+Extract the entire Windows ZIP before running SRPRecorder2027.exe. Back up existing data before upgrading.
 
-Windows：保存并退出旧版后覆盖安装，保留 exe.config；也可使用程序内检查更新。
-Mac：建议本次从浏览器下载对应芯片 DMG，退出旧版后覆盖 Applications 内的 app，再弹出镜像。当前 ad-hoc 包没有 Apple 公证，下载校验成功不等于系统已准许启动；系统确认由本人处理。
-
-用户资料保留；data_version 仍为 0.2.0。完整说明见 使用说明.md、使用说明-EN.md；修复及限制见 RELEASE_NOTES.md。
+详见「使用说明.md」 / See 使用说明-EN.md.

@@ -1,4 +1,4 @@
-﻿param([string]$Destination, [switch]$IncludePrivateDefault)
+param([string]$Destination)
 $ErrorActionPreference = 'Stop'
 if (-not $Destination) { throw 'Specify a new local output folder with -Destination.' }
 $destinationRoot = [IO.Path]::GetFullPath($Destination)
@@ -13,19 +13,21 @@ foreach ($file in @('app.ico','app.manifest','app.config','README.md','使用说
 Copy-Item -LiteralPath (Join-Path $sourceRoot 'src') -Destination (Join-Path $bundleRoot 'src') -Recurse
 Copy-Item -LiteralPath (Join-Path $sourceRoot '卸载工具') -Destination (Join-Path $bundleRoot '卸载工具') -Recurse
 New-Item -ItemType Directory -Path (Join-Path $bundleRoot 'References') -Force | Out-Null
-if ($IncludePrivateDefault) {
-    Copy-Item -LiteralPath (Join-Path $sourceRoot 'References\Default') -Destination (Join-Path $bundleRoot 'References\Default') -Recurse
-} else {
-    New-Item -ItemType Directory -Path (Join-Path $bundleRoot 'References\Default') -Force | Out-Null
-    [IO.File]::WriteAllText((Join-Path $bundleRoot 'References\Default\README.txt'), 'Private team library: configure your own GitHub token, then Download Default Library. Research documents are not distributed in the public application package.', [Text.UTF8Encoding]::new($false))
-}
+New-Item -ItemType Directory -Path (Join-Path $bundleRoot 'References\Default') -Force | Out-Null
+[IO.File]::WriteAllText((Join-Path $bundleRoot 'References\Default\README.txt'), 'This folder is empty in public builds. User and team files are not included.', [Text.UTF8Encoding]::new($false))
 New-Item -ItemType Directory -Path (Join-Path $bundleRoot 'PersonalWorkspaceSRRec') -Force | Out-Null
 # No personal JSON, tokens, member downloads, logs or live progress files enter the candidate.
 & (Join-Path $bundleRoot 'build.ps1')
 if ($LASTEXITCODE -ne 0) { throw 'Candidate build failed.' }
 $checksums = @(Get-FileHash -LiteralPath (Join-Path $bundleRoot 'SRPRecorder2027.exe'),(Join-Path $bundleRoot '卸载SRPRecorder2027.exe') -Algorithm SHA256 | ForEach-Object { $_.Hash.ToLowerInvariant() + '  ' + [IO.Path]::GetFileName($_.Path) })
 [IO.File]::WriteAllLines((Join-Path $bundleRoot 'SHA256SUMS.txt'), $checksums, [Text.UTF8Encoding]::new($false))
-$archive = Join-Path $destinationRoot 'research-progress-recorder-0.2.15-Windows.zip'
+$archive = Join-Path $destinationRoot 'research-progress-recorder-0.2.16-Windows.zip'
+$allowed = @('.exe','.config','.ico','.manifest','.md','.txt','.ps1','.cs','.command')
+$bad = @(Get-ChildItem -LiteralPath $bundleRoot -Recurse -File -Force | Where-Object {
+    ($_.Name -ne '.srprec-install' -and $_.Extension -notin $allowed) -or $_.Attributes.HasFlag([IO.FileAttributes]::ReparsePoint) -or
+    $_.Name -match '^(research_log|workspace|sync_config|news|activity_log)\.json(\.bak)?$|^(help_local\.md|lang\.txt|startup_error\.txt|data_version\.txt)(\.bak)?$'
+})
+if ($bad.Count) { throw 'Unexpected content in the public package; no ZIP was created.' }
 # Explicit relative entry names preserve the single SRCRec root, the marker, and Unicode filenames.
 Add-Type -AssemblyName System.IO.Compression
 Add-Type -AssemblyName System.IO.Compression.FileSystem

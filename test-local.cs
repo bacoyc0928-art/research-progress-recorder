@@ -9,17 +9,99 @@ public static class LocalTransferChecks
     static void Check(bool ok, string name) { if (!ok) throw new Exception(name); Console.WriteLine("PASS " + name); count++; }
     static bool Fails(Action action) { try { action(); return false; } catch { return true; } }
     static string Info(byte[] bytes) { return "{\"sha\":\"test-sha\",\"encoding\":\"base64\",\"content\":\"" + Convert.ToBase64String(bytes) + "\"}"; }
+    private static void WorkingSetChecks(string root)
+    {
+        string app = Path.Combine(root, "logic-app");
+        string local = AppPaths.MatLocal(app);
+        string other = Path.Combine(root, "custom-work");
+        Directory.CreateDirectory(other);
+        Check(!GitHubSync.Configured(GitHubSync.LoadConfig(app)), "clean install has no implicit team destination");
+        var sync = GitHubSync.ParseDestination("fixture-owner/course-notes@work/branch");
+        Check(sync != null && sync.branch == "work/branch" && GitHubSync.ParseDestination("fixture-owner/course-notes").branch == "main",
+            "explicit team configuration supports nested branches and a main default");
+        Check(GitHubSync.ParseDestination("../other") == null && GitHubSync.ParseDestination("host/repo/path") == null
+            && GitHubSync.ParseDestination("host/repo@") == null, "malformed team destinations rejected before use");
+        GitHubSync.SaveConfig(app, sync);
+        Check(GitHubSync.LoadConfig(app).repo == "course-notes", "installation-scoped destination survives restart");
+        File.WriteAllText(Path.Combine(AppPaths.PersonalProgress(app), "references.json"), "metadata");
+        File.WriteAllText(Path.Combine(AppPaths.ReferenceDir(app), "test.pdf"), "private");
+        File.WriteAllText(Path.Combine(AppPaths.PublicTemp(app), "team.txt"), "team");
+        Check(WorkingFiles.Read(app) == local && WorkingFiles.Folder(app, AppPaths.PersonalProgress(app)) == local
+            && WorkingFiles.Files(local, true).Count == 0, "empty work folder never falls back to private references, temp or metadata");
+        Check(Fails(delegate { WorkingFiles.Select(app, app); }) && Fails(delegate { WorkingFiles.Select(app, root); })
+            && Fails(delegate { WorkingFiles.Select(app, AppPaths.PublicTemp(app)); }),
+            "working-folder validation keeps program, ancestor and temporary locations separate");
+        Check(WorkingFiles.Select(app, other) == other && WorkingFiles.Read(app) == other, "selected folder persists for create, open and upload");
+        Check(Fails(delegate { WorkingFiles.Select(app, Path.Combine(root, "unavailable")); }) && WorkingFiles.Read(app) == other,
+            "failed folder changes cannot redirect existing work");
+        string first = LocalDocs.CreateDocxIn(WorkingFiles.Read(app), "Test", "Sample");
+        string second = LocalDocs.CreateDocxIn(WorkingFiles.Read(app), "Test", "Sample");
+        File.WriteAllText(Path.Combine(other, "~$Sample.docx"), "lock");
+        File.WriteAllText(Path.Combine(other, "report.bak-0000"), "backup");
+        string large = Path.Combine(other, "fixture-large.bin");
+        using (var file = File.Create(large)) file.SetLength(FileTransfers.MaxUploadBytes + 1);
+        Check(first != second && WorkingFiles.Files(other, true).Count == 2 && WorkingFiles.Files(other, false).Count == 3
+            && Fails(delegate { FileTransfers.ReadUpload(large); }), "duplicate DOCX names never overwrite; locks, backups and oversized files excluded from upload choices");
+        File.Delete(large);
+        string destination = Path.Combine(other, "download.dat");
+        FileTransfers.WriteDownload(destination, new byte[] {1}, false);
+        Check(Fails(delegate { FileTransfers.WriteDownload(destination, new byte[] {2}, false); }) &&
+            File.ReadAllBytes(destination)[0] == 1, "create-only downloads cannot overwrite existing local files");
+        string old = FileTransfers.WriteDownload(destination, new byte[] {2}, true);
+        string newer = FileTransfers.WriteDownload(destination, new byte[] {3}, true);
+        Check(old != newer && File.ReadAllBytes(old)[0] == 1 && File.ReadAllBytes(newer)[0] == 2 &&
+            File.ReadAllBytes(destination)[0] == 3, "consecutive download replacements preserve every previous version");
+        using (var hold = File.Open(destination, FileMode.Open, FileAccess.Read, FileShare.None))
+            Check(Fails(delegate { FileTransfers.WriteDownload(destination, new byte[] {4}, true); }), "locked destination aborts atomic replacement");
+        Check(File.ReadAllBytes(destination)[0] == 3 && Directory.GetFiles(other, "*.tmp-*").Length == 0,
+            "locked destination keeps original file and leaves no staging file");
+    }
+
+    private static void MessageChecks()
+    {
+        string first = "20261105093000-test-user-1abc", second = "20261105094500-demo-22bc";
+        int bodies = 0, writes = 0;
+        GitHubSync.RequestForTests = (method,url,token,body,accept) => {
+            if (method != "GET") { writes++; return "{}"; }
+            if (url.Contains("/posts?")) return "[{\"type\":\"file\",\"name\":\"" + first + ".txt\",\"sha\":\"a\"},{\"type\":\"file\",\"name\":\"" + second + ".txt\",\"sha\":\"b\"}]";
+            if (url.Contains("/posts/read/")) return Info(System.Text.Encoding.UTF8.GetBytes("[\"" + first + "\"]"));
+            if (url.Contains("/user")) return "{\"login\":\"test-user\"}";
+            bodies++;
+            return Info(System.Text.Encoding.UTF8.GetBytes("sample"));
+        };
+        Check(Posts.ListHeaders("o","r","main","fake").Count == 2 && bodies == 0, "news polling does not download individual post bodies");
+        var ids = Posts.ReadIds("o", "r", "main", "fake", "test-user");
+        var fresh = Posts.ListSelected("o", "r", "main", "fake", ids, false);
+        Check(fresh.Count == 1 && fresh[0].Id == second && bodies == 1, "unread view fetches only unread content");
+        var history = Posts.ListSelected("o", "r", "main", "fake", ids, true);
+        Check(history.Count == 1 && history[0].Id == first && bodies == 2, "history fetches only read content");
+        Posts.MarkRead("o","r","main","fake","test-user", first);
+        Check(writes == 0, "mark-read is idempotent");
+        Check(Fails(delegate { Posts.Delete("o","r","main","fake", second); }) && writes == 0,
+            "another author's post cannot be deleted even by direct action calls");
+        GitHubSync.RequestForTests = (method,url,token,body,accept) => {
+            if (method != "GET") writes++;
+            return Info(System.Text.Encoding.UTF8.GetBytes("broken"));
+        };
+        Check(Fails(delegate { Posts.MarkRead("o","r","main","fake","test-user",second); }) && writes == 0,
+            "invalid remote history is never overwritten");
+        GitHubSync.RequestForTests = null;
+    }
+
     public static void Run(string root)
     {
+        WorkingSetChecks(root);
+        MessageChecks();
         string t = Path.Combine(root, "transfer-tests"); Directory.CreateDirectory(t);
-        // 公共资料（PublicLib）永久保存：启动时的旧目录清理只能删旧成员缓存，不能删 Default 与 PublicLib。
+        // Preserve permanent libraries and arbitrary local folders during startup.
         string refsRoot = Path.Combine(t, "References");
         Directory.CreateDirectory(Path.Combine(refsRoot, "PublicLib")); File.WriteAllText(Path.Combine(refsRoot, "PublicLib", "book.pdf"), "pub");
         Directory.CreateDirectory(Path.Combine(refsRoot, "oldmember")); File.WriteAllText(Path.Combine(refsRoot, "oldmember", "x.txt"), "legacy");
+        File.WriteAllText(Path.Combine(refsRoot, "my-index.json"), "user");
         AppPaths.MigrateLegacyReferences(t);
-        Check(File.Exists(Path.Combine(refsRoot, "PublicLib", "book.pdf")) && Directory.Exists(AppPaths.DefaultReferences(t)) && !Directory.Exists(Path.Combine(refsRoot, "oldmember"))
+        Check(File.Exists(Path.Combine(refsRoot, "PublicLib", "book.pdf")) && Directory.Exists(AppPaths.DefaultReferences(t)) && File.Exists(Path.Combine(refsRoot, "oldmember", "x.txt")) && File.Exists(Path.Combine(refsRoot, "my-index.json"))
             && AppPaths.PublicLib(t) == Path.Combine(AppPaths.Root(t), "References", "PublicLib"),
-            "startup reference cleanup keeps Default and PublicLib and removes only legacy member caches");
+            "startup preserves libraries, arbitrary directories and user JSON files");
         // 软件内更新替换脚本：已有 src、卸载工具 时必须合并内容，不能套出 src\src；且保留上一版 exe。
         string upSource = Path.Combine(root, "update-source"), upTarget = Path.Combine(root, "update-target");
         foreach (string d in new[] { Path.Combine(upSource, "src"), Path.Combine(upSource, "卸载工具"), Path.Combine(upTarget, "src"), Path.Combine(upTarget, "卸载工具"), Path.Combine(upTarget, "PersonalWorkspaceSRRec") }) Directory.CreateDirectory(d);

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Drawing;
 using System.Threading.Tasks;
@@ -31,8 +31,8 @@ namespace SRLogbook
             };
             page.Controls.Add(card);
 
-            Label h = new Label();
-            h.Text = "Quick Post";
+            Label h = postHeading = new Label();
+            h.Text = "团队留言 / Team notes";
             h.Font = Theme.FB(13f);
             h.ForeColor = Theme.Navy;
             h.BackColor = Color.White;
@@ -50,6 +50,7 @@ namespace SRLogbook
 
             postComposer = new TextBox();
             postComposer.Multiline = true;
+            postComposer.ReadOnlyChanged += delegate { postComposer.BackColor = postComposer.ReadOnly ? Theme.Bg : Color.White; };
             postComposer.ScrollBars = ScrollBars.Vertical;
             postComposer.Font = Theme.F(9.5f);
             postComposer.SetBounds(Ui.S(24), Ui.S(74), Ui.S(620), Ui.S(84));
@@ -79,27 +80,44 @@ namespace SRLogbook
             postFlow.BackColor = Color.White;
             card.Controls.Add(postFlow);
 
-            page.Resize += delegate { LayoutPostsPage(page); };
+            page.AutoScroll = true;
+            postFlow.ClientSizeChanged += delegate { ResizePostCards(); };
+            page.Resize += delegate { if (uiReady) LayoutPostsPage(page); };
             return page;
         }
 
+        private void ResizePostCards()
+        {
+            if (postFlow == null || postFlow.ClientSize.Width < 1) return;
+            int available = FeedWidth(postFlow);
+            foreach (Control card in postFlow.Controls)
+                if (card.Width != available) card.Width = available;
+        }
+
+        private bool arrangingPosts;
         private void LayoutPostsPage(Panel page)
         {
-            if (postCard == null || postFlow == null) return;
-            // 与成员资料、使用说明页一致：卡片铺满页面，宽窗口下不再在右侧留出一条空白。
-            postCard.Width = Math.Max(Ui.S(400), page.ClientSize.Width - Ui.S(2));
-            postCard.Height = Math.Max(Ui.S(400), page.ClientSize.Height - Ui.S(2));
-            int margin = Ui.S(24), gap = Ui.S(8);
-            int contentWidth = Math.Max(Ui.S(320), postCard.ClientSize.Width - margin * 2);
-            int publishWidth = Ui.S(100), historyWidth = Ui.S(114);
-            int composerWidth = Math.Max(Ui.S(120), contentWidth - publishWidth - historyWidth - gap * 2);
-            postHint.Width = contentWidth;
-            postComposer.SetBounds(margin, Ui.S(74), composerWidth, Ui.S(84));
-            postPublishButton.SetBounds(margin + composerWidth + gap, Ui.S(74), publishWidth, Ui.S(34));
-            postHistoryButton.SetBounds(margin + composerWidth + gap + publishWidth + gap, Ui.S(74), historyWidth, Ui.S(34));
-            postStatus.Width = contentWidth;
-            postFlow.Width = contentWidth;
-            postFlow.Height = Math.Max(Ui.S(140), postCard.ClientSize.Height - postFlow.Top - Ui.S(10));
+            if (postCard == null || postFlow == null || arrangingPosts || page == null) return;
+            arrangingPosts = true;
+            try
+            {
+                FitCard(page, postCard, Dip(320));
+                int pad = Dip(postCard.Width < Dip(600) ? 14 : 20), gap = Dip(10);
+                int cw = Math.Max(1, postCard.Width - 2 * pad);
+                int actionWidth = Math.Min(cw / 2, Math.Max(MinimumButton(postPublishButton, 104), MinimumButton(postHistoryButton, 104)));
+                FitLabel(postHeading, pad, pad, cw, Dip(29));
+                FitLabel(postHint, pad, postHeading.Bottom + Dip(3), cw, WrappedHeight(postHint, cw, 21));
+                int y = postHint.Bottom + Dip(12), half = Dip(36);
+                postComposer.AccessibleName = Lang.En ? "New team note" : "团队留言";
+                postComposer.BackColor = postComposer.ReadOnly ? Theme.Bg : Color.White;
+                postComposer.SetBounds(pad, y, Math.Max(1, cw - actionWidth - gap), 2 * half + gap);
+                Place(postPublishButton, postComposer.Right + gap, y, actionWidth, half);
+                Place(postHistoryButton, postPublishButton.Left, postPublishButton.Bottom + gap, actionWidth, half);
+                FitLabel(postStatus, pad, postComposer.Bottom + Dip(12), cw, Dip(24));
+                postFlow.SetBounds(pad, postStatus.Bottom + Dip(8), cw, Math.Max(1, postCard.Height - postStatus.Bottom - pad - Dip(8)));
+                ResizePostCards();
+            }
+            finally { arrangingPosts = false; }
         }
 
         private Button PostButton(string text, int x, int y, int w)
@@ -155,68 +173,94 @@ namespace SRLogbook
             read.SetBounds(card.Width - Ui.S(78), Ui.S(30), Ui.S(64), Ui.S(28));
             read.Click += delegate { MarkPostRead(p); };
             card.Controls.Add(read);
+            Button del = null;
             if (string.Equals(p.Author, sessionLogin, StringComparison.OrdinalIgnoreCase))
             {
-                Button del = PostButton("删除", 0, 0, 70);
+                del = PostButton("删除", 0, 0, 70);
                 del.SetBounds(card.Width - Ui.S(78), Ui.S(62), Ui.S(64), Ui.S(24));
-                del.ForeColor = Theme.Warm;
+                StyleDanger(del);
                 del.Click += delegate { DeletePost(p); };
                 card.Controls.Add(del);
             }
             EventHandler open = delegate { ShowPost(p); };
             card.Click += open; head.Click += open; body.Click += open;
+            Action arrange = delegate
+            {
+                int inset = Dip(12), bw = Math.Min(Dip(100), card.Width / 2 - inset), gap = Dip(10);
+                int textWidth = Math.Max(1, card.Width - 2 * inset - bw - gap);
+                FitLabel(head, inset, Dip(9), textWidth, Dip(22));
+                FitLabel(body, inset, Dip(32), textWidth, Dip(52));
+                body.TextAlign = ContentAlignment.TopLeft;
+                Place(read, card.Width - inset - bw, Dip(del == null ? 30 : 12), bw, Dip(31));
+                if (del != null) Place(del, read.Left, read.Bottom + Dip(6), bw, Dip(31));
+            };
+            // Post bodies are user content. Do not run the bilingual slash splitter on them.
+            head.Name = body.Name = "postContent";
+            Lang.Apply(read);
+            if (del != null) Lang.Apply(del);
+            card.Resize += delegate { arrange(); };
+            card.Width = FeedWidth(postFlow);
+            arrange();
             postFlow.Controls.Add(card);
         }
 
         private async void RefreshPostsPage()
         {
-            if (postFlow == null) return;
+            if (postFlow == null || postBusy) return;
+            int request = ++postRequest;
             if (string.IsNullOrEmpty(sessionToken))
             {
-                postFlow.Controls.Clear();
-                postStatus.Text = "请先在左下角登录 GitHub 账号。";
+                DisposeCards(postFlow);
+                postStatus.Text = Program.LocalOnly
+                    ? "本机模式下不连接 GitHub。 / GitHub is unavailable in local mode."
+                    : "请先在左下角登录 GitHub 账号。";
                 return;
             }
-            postStatus.Text = "正在读取帖子…";
+            postStatus.Text = Lang.T("正在读取帖子… / Loading posts…");
+            string token = sessionToken, login = sessionLogin;
             try
             {
                 SyncConfig c = GitHubSync.LoadConfig(appDir);
-                string token = sessionToken, login = sessionLogin;
-                List<PostItem> all = await Task.Run(() => Posts.List(c.owner, c.repo, c.branch, token));
                 List<string> read = await Task.Run(() => Posts.ReadIds(c.owner, c.repo, c.branch, token, login));
-                HashSet<string> rset = new HashSet<string>(read, StringComparer.OrdinalIgnoreCase);
+                if (!IsCurrentSession(token) || request != postRequest) return;
+                var rset = new HashSet<string>(read, StringComparer.OrdinalIgnoreCase);
+                List<PostItem> all = await Task.Run(() => Posts.ListSelected(c.owner, c.repo, c.branch, token, rset, false));
+                if (!IsCurrentSession(token) || request != postRequest) return;
                 postFlow.SuspendLayout();
-                postFlow.Controls.Clear();
+                DisposeCards(postFlow);
                 int shown = 0;
                 foreach (PostItem p in all)
                 {
-                    if (rset.Contains(p.Id)) continue;
                     AddPostCard(p);
                     shown++;
                 }
                 postFlow.ResumeLayout();
                 postStatus.Text = shown == 0
-                    ? "暂无未读帖子；已阅的帖子在右上角“历史记录”里。"
-                    : "共 " + shown + " 条未读帖子";
+                    ? Lang.T("没有未读消息，已读消息在历史记录中。 / No unread posts. See History for past posts.")
+                    : (Lang.En ? "Unread posts: " + shown : "共 " + shown + " 条未读帖子");
+                Lang.Apply(postFlow);
             }
-            catch (Exception ex) { postStatus.Text = "读取失败：" + ex.Message; }
+            catch (Exception ex) { if (IsCurrentSession(token) && request == postRequest) postStatus.Text = Lang.T("读取失败：") + ex.Message; }
         }
 
         private async void PublishPost()
         {
             if (string.IsNullOrEmpty(sessionToken)) { Msg.Show("请先在左下角登录 GitHub 账号。", "Quick Post"); return; }
-            string body = postComposer.Text.Trim();
+            if (RemoteBusy || historyBusy) return;
+            string original = postComposer.Text;
+            string body = original.Trim();
             if (body.Length == 0) { Msg.Show("请先写点内容再发布。", "Quick Post"); return; }
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             string token = sessionToken, login = sessionLogin;
+            SetPostBusy(true);
             try
             {
                 await Task.Run(() => Posts.Publish(c.owner, c.repo, c.branch, token, login, body));
-                postComposer.Text = "";
-                RefreshPostsPage();
+                if (postComposer.Text == original) postComposer.Clear();
                 Msg.Show("已发布；其他成员登录后即可看到。", "Quick Post");
             }
             catch (Exception ex) { Msg.Show("发布失败：" + ex.Message, "Quick Post"); }
+            finally { SetPostBusy(false); RefreshPostsPage(); }
         }
 
         private void ShowPost(PostItem p)
@@ -241,7 +285,7 @@ namespace SRLogbook
                 close.Click += delegate { dialog.Close(); };
                 dialog.Controls.Add(body);
                 // 后加入的 Dock=Bottom 按钮栏先停靠，正文 Fill 只占剩余空间；窗口缩小时按钮不被挤掉。
-                Dlg.BottomBar(dialog, close, read);
+                if (historyBusy) Dlg.BottomBar(dialog, close); else Dlg.BottomBar(dialog, close, read);
                 Lang.Apply(dialog);
                 dialog.ShowDialog(this);
             }
@@ -249,44 +293,49 @@ namespace SRLogbook
 
         private async void MarkPostRead(PostItem p)
         {
-            if (string.IsNullOrEmpty(sessionToken)) return;
+            if (RemoteBusy || historyBusy || string.IsNullOrEmpty(sessionToken)) return;
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             string token = sessionToken, login = sessionLogin;
+            SetPostBusy(true);
             try
             {
                 await Task.Run(() => Posts.MarkRead(c.owner, c.repo, c.branch, token, login, p.Id));
-                RefreshPostsPage();
             }
             catch (Exception ex) { Msg.Show("标记已阅失败：" + ex.Message, "Quick Post"); }
+            finally { SetPostBusy(false); RefreshPostsPage(); }
         }
 
         private async void DeletePost(PostItem p)
         {
+            if (RemoteBusy || historyBusy || string.IsNullOrEmpty(sessionToken)) return;
             if (!string.Equals(p.Author, sessionLogin, StringComparison.OrdinalIgnoreCase))
             { Msg.Show("只能删除自己发布的帖子。", "Quick Post"); return; }
             if (Msg.Show("确定删除这条帖子吗？删除后其他人也看不到了。", "Quick Post", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             string token = sessionToken;
+            SetPostBusy(true);
             try
             {
                 await Task.Run(() => Posts.Delete(c.owner, c.repo, c.branch, token, p.Id));
-                RefreshPostsPage();
             }
             catch (Exception ex) { Msg.Show("删除失败：" + ex.Message, "Quick Post"); }
+            finally { SetPostBusy(false); RefreshPostsPage(); }
         }
 
         private async void ShowPostHistory()
         {
+            if (RemoteBusy || historyBusy) return;
             if (string.IsNullOrEmpty(sessionToken)) { Msg.Show("请先在左下角登录 GitHub 账号。", "历史记录"); return; }
             SyncConfig c = GitHubSync.LoadConfig(appDir);
             string token = sessionToken, login = sessionLogin;
+            historyBusy = true; UpdateActionGates();
             try
             {
-                List<PostItem> all = await Task.Run(() => Posts.List(c.owner, c.repo, c.branch, token));
                 List<string> read = await Task.Run(() => Posts.ReadIds(c.owner, c.repo, c.branch, token, login));
+                if (!IsCurrentSession(token)) return;
                 HashSet<string> rset = new HashSet<string>(read, StringComparer.OrdinalIgnoreCase);
-                List<PostItem> seen = new List<PostItem>();
-                foreach (PostItem p in all) if (rset.Contains(p.Id)) seen.Add(p);
+                List<PostItem> seen = await Task.Run(() => Posts.ListSelected(c.owner, c.repo, c.branch, token, rset, true));
+                if (!IsCurrentSession(token)) return;
                 if (seen.Count == 0) { Msg.Show("还没有已阅的帖子。", "历史记录"); return; }
                 using (Form dialog = new Form())
                 {
@@ -317,20 +366,23 @@ namespace SRLogbook
                     // 历史记录中的帖子也可由发帖人本人删除（用户 2026-11-05 要求）；只对自己的帖子可用。
                     Button remove = Dlg.Button("删除");
                     remove.Enabled = false;
+                    bool removing = false;
+                    dialog.FormClosing += delegate(object sender, FormClosingEventArgs e) { if (removing) e.Cancel = true; };
                     DisabledLook(remove);
+                    StyleDanger(remove);
                     list.SelectedIndexChanged += delegate
                     {
                         PostItem sel = list.SelectedItems.Count > 0 ? (PostItem)list.SelectedItems[0].Tag : null;
-                        remove.Enabled = sel != null && string.Equals(sel.Author, login, StringComparison.OrdinalIgnoreCase);
+                        remove.Enabled = !removing && sel != null && string.Equals(sel.Author, login, StringComparison.OrdinalIgnoreCase);
                     };
                     remove.Click += async delegate
                     {
-                        if (list.SelectedItems.Count == 0) return;
+                        if (removing || list.SelectedItems.Count == 0) return;
                         ListViewItem row = list.SelectedItems[0];
                         PostItem p = (PostItem)row.Tag;
                         if (!string.Equals(p.Author, login, StringComparison.OrdinalIgnoreCase)) { Msg.Show("只能删除自己发布的帖子。", "Quick Post"); return; }
                         if (Msg.Show("确定删除这条帖子吗？删除后其他人也看不到了。", "Quick Post", MessageBoxButtons.YesNo, MessageBoxIcon.Warning) != DialogResult.Yes) return;
-                        remove.Enabled = false;
+                        removing = true; remove.Enabled = false; list.Enabled = false; close.Enabled = false;
                         try
                         {
                             await Task.Run(() => Posts.Delete(c.owner, c.repo, c.branch, token, p.Id));
@@ -338,6 +390,12 @@ namespace SRLogbook
                             RefreshPostsPage();
                         }
                         catch (Exception ex) { Msg.Show("删除失败：" + ex.Message, "Quick Post"); }
+                        finally
+                        {
+                            removing = false; list.Enabled = true; close.Enabled = true;
+                            PostItem selected = list.SelectedItems.Count > 0 ? (PostItem)list.SelectedItems[0].Tag : null;
+                            remove.Enabled = selected != null && string.Equals(selected.Author, login, StringComparison.OrdinalIgnoreCase);
+                        }
                     };
                     dialog.Controls.Add(list);
                     Dlg.BottomBar(dialog, close, remove);
@@ -345,7 +403,8 @@ namespace SRLogbook
                     dialog.ShowDialog(this);
                 }
             }
-            catch (Exception ex) { Msg.Show("读取历史记录失败：" + ex.Message, "历史记录"); }
+            catch (Exception ex) { if (IsCurrentSession(token)) Msg.Show("读取历史记录失败：" + ex.Message, "历史记录"); }
+            finally { historyBusy = false; if (!IsDisposed) UpdateActionGates(); }
         }
     }
 }

@@ -269,7 +269,7 @@ class SyncTests(unittest.TestCase):
             client.session_token='offline'
             client.mat_local=client.files_root/'PersonalWorkspaceSRRec/Mat_Local'; client.mat_local.mkdir(parents=True)
             note=client.mat_local/'note.txt'; note.write_text('note')
-            custom=root/'custom'; custom.mkdir(); extra=root/'extra.txt'; extra.write_text('extra')
+            custom=root/'custom'; custom.mkdir(); chosen=custom/'selected.txt'; chosen.write_text('chosen'); extra=root/'extra.txt'; extra.write_text('extra')
             client.progress=SimpleNamespace(get=lambda:str(custom)); picked=[]; uploaded=[]
             def pick(title,hint,items,extra_files=False):
                 picked.append(extra_files); return items+[str(extra)]
@@ -279,8 +279,8 @@ class SyncTests(unittest.TestCase):
             client.run=lambda work,done:done(work())
             client.upload_progress()
             self.assertEqual(picked,[True])
-            self.assertEqual(uploaded[0][0].resolve(),client.mat_local.resolve())
-            self.assertEqual([p.resolve() for p in uploaded[0][1]],[note.resolve(),extra.resolve()])
+            self.assertEqual(uploaded[0][0].resolve(),custom.resolve())
+            self.assertEqual([p.resolve() for p in uploaded[0][1]],[chosen.resolve(),extra.resolve()])
 
     def test_uploads_stop_before_picker_when_signed_out(self):
         client=m.Client.__new__(m.Client); client.require_login=lambda:False
@@ -430,6 +430,142 @@ class SyncTests(unittest.TestCase):
     def test_missing_personal_folder(self):
         with tempfile.TemporaryDirectory() as tmp:
             with self.assertRaises(ValueError): m.GitHub({'repo':'a/b'},'x').personal(m.empty(),str(Path(tmp)/'missing'),True)
+
+class LocalWorkflowTests(unittest.TestCase):
+    def setUp(self):
+        import tkinter as tk
+        try: self.root=tk.Tk()
+        except tk.TclError as error: self.skipTest('Tk unavailable: '+str(error))
+        self.addCleanup(self.destroy)
+        self.root.withdraw()
+        self.temp=tempfile.TemporaryDirectory()
+        self.addCleanup(self.temp.cleanup)
+        self.home=Path(self.temp.name)
+        self.client=m.Client(self.root,self.home,smoke=True)
+        self.root.update()
+    def destroy(self):
+        try: self.root.destroy()
+        except self.client.tk.TclError: pass
+    def test_repository_is_explicit_and_rejects_non_team_destinations(self):
+        c=self.client
+        self.assertEqual(c.team_repo,'')
+        for value in ('',None,'owner','https://host/owner/name','owner/name/sub','../name','owner/..','owner/name.git','owner/ name','owner/repo?x','/name','-owner/repo',m.RELEASE_REPO,m.RELEASE_REPO.upper()):
+            with self.assertRaises(ValueError): m.team_name(value)
+        self.assertEqual(m.team_name(' org-1/group.notes '),'org-1/group.notes')
+        with patch.object(c.ask,'askstring',return_value='sample-org/project-alpha'),patch.object(m.GitHub,'request',side_effect=AssertionError('no automatic connection')):
+            self.assertTrue(c.configure_repository())
+        self.assertEqual(m.json.loads(c.configfile.read_text(encoding='utf8'))['repo'],'sample-org/project-alpha')
+        self.assertFalse(c.session_token)
+    def test_team_switch_never_reuses_the_previous_session_or_board(self):
+        c=self.client
+        with patch.object(c.ask,'askstring',return_value='sample-org/team-one'): self.assertTrue(c.configure_repository())
+        c.login=c.session_login='sample-user'; c.session_token='synthetic'; c.update_login_ui()
+        old=c.default/'local.txt'; old.write_text('old team content')
+        c.members_tree.insert('','end',values=('sample','old team'))
+        c.add_post_card(dict(id='p',author='sample',time='now',body='old post'),'sample')
+        c.help_text.delete('1.0','end'); c.help_text.insert('1.0','team one draft'); c.help_dirty=True
+        first=c.help_file()
+        with patch.object(c.ask,'askstring',return_value='sample-org/team-two'),patch.object(c.mb,'askyesno',return_value=False):
+            self.assertFalse(c.configure_repository())
+        self.assertEqual(c.session_login,'sample-user')
+        with patch.object(c.ask,'askstring',return_value='sample-org/team-two'),patch.object(c.mb,'askyesno',return_value=True),patch.object(m.GitHub,'request',side_effect=AssertionError('no automatic connection')):
+            self.assertTrue(c.configure_repository())
+        self.assertFalse(c.session_token); self.assertFalse(c.login)
+        self.assertFalse(c.members_tree.get_children()); self.assertFalse(c.post_inner.winfo_children())
+        self.assertNotEqual(c.default,old.parent); self.assertTrue(old.is_file())
+        self.assertEqual(first.read_text(),'team one draft')
+        self.assertNotIn('team one draft',c.help_text.get('1.0','end-1c'))
+        self.assertEqual(str(c.help_text.cget('state')),'disabled')
+        self.assertTrue(all(str(b.cget('state'))=='disabled' for b in c.sync_actions))
+    def test_offline_active_records_are_consistent_and_remembered(self):
+        c=self.client
+        self.assertEqual(c.active_records().resolve(),c.mat_local.resolve())
+        self.assertFalse(c.session_token)
+        for page in (2,3):
+            c.book.select(page); self.root.update()
+            self.assertEqual(c.book.index(c.book.select()),page)
+        selected=self.home/'selection'; selected.mkdir()
+        (selected/'other.txt').write_text('note')
+        (c.mat_local/'not here.txt').write_text('not selected')
+        with patch.object(c.fd,'askdirectory',return_value=str(selected)):
+            c.choose_progress()
+        with patch.object(c.ask,'askstring',return_value='Project A'):
+            c.new_document(); c.new_document()
+        self.assertEqual(len(list(selected.glob('*.docx'))),2)
+        self.assertFalse(list(c.mat_local.glob('*.docx')))
+        self.assertEqual(len(c.progress_tree.get_children()),3)
+        c.record_filter.set('PROJECT')
+        self.assertEqual(len(c.progress_tree.get_children()),2)
+        self.assertEqual(Path(m.json.loads(c.configfile.read_text(encoding='utf8'))['progress']).resolve(),selected.resolve())
+        c.use_progress(c.mat_local)
+        self.assertEqual(len(c.progress_tree.get_children()),1)
+        self.assertEqual(c.record_filter.get(),'')
+    def test_roots_disallow_broad_or_temporary_folders_and_missing_drive(self):
+        c=self.client
+        self.assertEqual(m.records_folder(c.workspace,c.files_root,migrate=True).resolve(),c.mat_local.resolve())
+        for bad in (c.workspace,c.files_root,c.home,c.public_temp,c.default,c.reference_dir,c.home/'unmounted'):
+            with self.assertRaises(ValueError): c.use_progress(bad)
+        self.assertEqual(c.active_records().resolve(),c.mat_local.resolve())
+        c.progress.set(str(c.home/'unmounted')); c.refresh_progress_files()
+        self.assertTrue(c._records_error)
+        c.session_token='fake'
+        with patch.object(c,'pick',side_effect=AssertionError('unexpected fallback to another folder')):
+            with self.assertRaises(ValueError): c.upload_progress()
+    def test_unrelated_reference_directory_survives_upgrade(self):
+        path=self.client.files_root/'References'/'Archive'/'local.txt'
+        path.parent.mkdir(); path.write_text('owned by user')
+        self.client.migrate_legacy()
+        self.assertEqual(path.read_text(),'owned by user')
+    def test_async_duplicate_submit_and_stale_results(self):
+        c=self.client
+        calls=[]
+        c.run(lambda:1,lambda value:calls.append(value)); c.run(lambda:2,lambda value:calls.append(value))
+        # Manual poll avoids a GUI main loop or any network I/O.
+        result=c.events.get(timeout=3); c.events.put(result)
+        c.root.after_cancel(c._poll_timer); c.poll()
+        self.assertEqual(calls,[1]); self.assertFalse(c.busy)
+        c.background.put(('stale-user',c.config['progress'],'',{0:'stale'}))
+        c.root.after_cancel(c._poll_timer); c.poll()
+        self.assertFalse(hasattr(c,'news_sig'))
+    def test_missing_upload_preselection_and_cancel(self):
+        c=self.client; seen=[]
+        def inspect():
+            win=next(w for w in self.root.winfo_children() if isinstance(w,c.tk.Toplevel))
+            def visit(widget):
+                if widget.winfo_class()=='Listbox': seen.append(tuple(widget.curselection()))
+                for child in widget.winfo_children(): visit(child)
+            visit(win); win.destroy()
+        self.root.after(40,inspect)
+        self.assertEqual(c.pick('Upload','Choose files',['a','b'],extra_files=True),[])
+        self.assertEqual(seen,[()])
+    def test_recovered_local_draft_demands_confirmation(self):
+        c=self.client
+        c.session_token='fake'; c.login=c.session_login='me'; c.update_login_ui()
+        c.help_text.delete('1.0','end'); c.help_text.insert('1.0','local revision')
+        c.help_dirty=True; c.save_help_draft()
+        self.assertTrue(m.json.loads(c.configfile.read_text(encoding='utf8'))['help_draft_dirty'])
+        with patch.object(c.mb,'askyesno',return_value=False) as dialog, patch.object(c,'run') as run:
+            c.load_help(); dialog.assert_called_once(); run.assert_not_called()
+        self.assertEqual(c.help_text.get('1.0','end-1c'),'local revision')
+    def test_layout_across_languages_widths_and_account_modes(self):
+        from tools.capture_macos_ui import action_issues
+        c=self.client; errors=[]
+        self.root.report_callback_exception=lambda *args:errors.append(str(args[1]))
+        self.root.attributes('-alpha',0); self.root.deiconify()
+        for signed in (False,True):
+            if signed:
+                c.session_login=c.login='sample-'+'x'*32
+                c.session_token='fake'
+            c.update_login_ui()
+            for locale in (False,True):
+                if c.en!=locale: c.toggle_language()
+                for width,height in ((1120,760),(940,640),(880,580)):
+                    self.root.geometry(f'{width}x{height}+10+10')
+                    for page in range(6):
+                        c.book.select(page); self.root.update()
+                        issues=action_issues(self.root,c)
+                        if issues: errors.append((width,height,page,locale,signed,issues))
+        self.assertEqual(errors,[])
 
 class DialogLayoutTests(unittest.TestCase):
     SCREEN=(0,0,1440,900)

@@ -1,4 +1,4 @@
-using System;
+﻿using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -993,7 +993,7 @@ namespace SRLogbook
             using (Form f = new Form())
             {
                 f.Text = title;
-                f.ClientSize = new Size(Ui.S(520), Ui.S(190));
+                Dlg.Fit(f, 520, 166);
                 f.StartPosition = FormStartPosition.CenterParent;
                 f.FormBorderStyle = FormBorderStyle.FixedDialog;
                 f.MaximizeBox = false; f.MinimizeBox = false;
@@ -1017,7 +1017,6 @@ namespace SRLogbook
                 ok.BackColor = Theme.Accent; ok.ForeColor = Color.White;
                 ok.FlatAppearance.BorderSize = 0;
                 ok.DialogResult = DialogResult.OK;
-                f.Controls.Add(ok);
 
                 Button no = new Button();
                 no.Text = "取消";
@@ -1027,9 +1026,20 @@ namespace SRLogbook
                 no.FlatAppearance.BorderColor = Theme.CardBorder;
                 no.BackColor = Color.White;
                 no.DialogResult = DialogResult.Cancel;
-                f.Controls.Add(no);
-
+                Dlg.BottomBar(f, ok, no);
                 f.AcceptButton = ok; f.CancelButton = no;
+                Lang.Apply(f);
+                t.AccessibleName = l.Text;
+                Action arrange = delegate
+                {
+                    int pad = Ui.S(20), width = Math.Max(1, f.ClientSize.Width - 2 * pad);
+                    int height = TextRenderer.MeasureText(l.Text, l.Font, new Size(width, Int32.MaxValue),
+                        TextFormatFlags.NoPrefix | TextFormatFlags.WordBreak).Height + Ui.S(4);
+                    l.SetBounds(pad, Ui.S(14), width, height);
+                    t.SetBounds(pad, l.Bottom + Ui.S(8), width, Ui.S(30));
+                };
+                f.Resize += delegate { arrange(); };
+                f.Shown += delegate { arrange(); t.Focus(); t.SelectAll(); };
                 if (f.ShowDialog(owner) != DialogResult.OK) return null;
                 return t.Text.Trim();
             }

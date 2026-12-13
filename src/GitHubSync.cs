@@ -21,16 +21,14 @@ namespace SRLogbook
         public string scope { get; set; }
     }
 
-    /// <summary>
-    /// 用 GitHub 仓库中的一个 JSON 文件作为团队共享数据。
-    /// 访问凭据是 GitHub fine-grained PAT（只授予该仓库 Contents 读写），
-    /// 保存在 Windows 凭据管理器，不写入项目文件。
-    /// </summary>
+    /// <summary>Team destination is chosen at runtime and never embedded in a release.</summary>
     public static class GitHubSync
     {
         private const string API = "https://api.github.com";
+#if SRPREC_OFFLINE_TEST
         internal static Func<string, string, string, string, string, string> RequestForTests;
         internal static Func<string, string, byte[]> BytesForTests;
+#endif
         public const string TokenTarget = "SRLogbook/github_token";
 
         static GitHubSync()
@@ -48,11 +46,40 @@ namespace SRLogbook
                 {
                     JavaScriptSerializer ser = SyncData.Serializer();
                     SyncConfig c = ser.Deserialize<SyncConfig>(File.ReadAllText(ConfigPath(appDir), Encoding.UTF8));
-                    if (c != null) return c;
+                    if (c != null)
+                    {
+                        c.owner = (c.owner ?? "").Trim();
+                        c.repo = (c.repo ?? "").Trim();
+                        if (string.IsNullOrWhiteSpace(c.branch)) c.branch = "main";
+                        if (string.IsNullOrWhiteSpace(c.path)) c.path = "sync/research_log.json";
+                        return c;
+                    }
                 }
             }
             catch { }
-            return new SyncConfig { owner = "bacoyc0928-art", repo = "research-data", path = "sync/research_log.json", branch = "main", scope = "entries,categories" };
+            return new SyncConfig { owner = "", repo = "", path = "sync/research_log.json", branch = "main", scope = "entries,categories" };
+        }
+
+        internal static bool Configured(SyncConfig c)
+        {
+            if (c == null || string.IsNullOrEmpty(c.owner) || string.IsNullOrEmpty(c.repo) || string.IsNullOrEmpty(c.branch)) return false;
+            if (!System.Text.RegularExpressions.Regex.IsMatch(c.owner, @"^[a-zA-Z0-9][a-zA-Z0-9-]{0,99}$")
+                || !System.Text.RegularExpressions.Regex.IsMatch(c.repo, @"^[a-zA-Z0-9_.-]{1,100}$")
+                || c.repo == "." || c.repo == "..") return false;
+            return !c.branch.Contains("..") && !c.branch.Contains("//") && !c.branch.StartsWith("/") &&
+                !c.branch.EndsWith("/") && c.branch.IndexOfAny(new char[] { ' ', '\\', '\n', '\r', ':', '^', '~', '*', '?', '[' }) < 0;
+        }
+
+        internal static SyncConfig ParseDestination(string value)
+        {
+            if (string.IsNullOrWhiteSpace(value)) return null;
+            string[] address = value.Trim().Split('@');
+            if (address.Length > 2) return null;
+            string[] parts = address[0].Split('/');
+            if (parts.Length != 2) return null;
+            var c = new SyncConfig { owner = parts[0], repo = parts[1], branch = address.Length == 2 ? address[1] : "main",
+                path = "sync/research_log.json", scope = "entries,categories" };
+            return Configured(c) ? c : null;
         }
 
         public static void SaveConfig(string appDir, SyncConfig c)
@@ -63,7 +90,7 @@ namespace SRLogbook
 
         public static bool HasToken() { return !string.IsNullOrEmpty(SecretStore.Load(TokenTarget)); }
 
-        private static void CheckBranchAccess(string owner, string repo, string branch, string token)
+        internal static void CheckBranchAccess(string owner, string repo, string branch, string token)
         {
             Request("GET", API + "/repos/" + Uri.EscapeDataString(owner) + "/" + Uri.EscapeDataString(repo)
                 + "/branches/" + Uri.EscapeDataString(branch), token, null);
@@ -105,7 +132,9 @@ namespace SRLogbook
         {
             string json = Request("GET", API + "/user", token, null);
             Dictionary<string, object> d = Parse(json);
-            return d.ContainsKey("login") ? Convert.ToString(d["login"]) : "";
+            string login = d.ContainsKey("login") ? Convert.ToString(d["login"]) : "";
+            if (string.IsNullOrWhiteSpace(login)) throw new InvalidDataException("GitHub did not return a login name.");
+            return login;
         }
 
         public static List<string> ListDir(string owner, string repo, string path, string branch, string token)
@@ -287,7 +316,11 @@ namespace SRLogbook
 
         private static byte[] RequestBytes(string url, string token)
         {
-            if (BytesForTests != null) return BytesForTests(url, token);
+            if (Program.LocalOnly) throw new InvalidOperationException("Network disabled in local mode.");
+#if SRPREC_OFFLINE_TEST
+            if (BytesForTests == null) throw new InvalidOperationException("Offline test transport is unconfigured.");
+            return BytesForTests(url, token);
+#else
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.UserAgent = "SRPRecorder2027";
             req.Accept = "application/vnd.github.raw+json";
@@ -301,6 +334,7 @@ namespace SRLogbook
                 input.CopyTo(output);
                 return output.ToArray();
             }
+#endif
         }
 
         public static List<string> ListFiles(string owner, string repo, string path, string branch, string token)
@@ -403,7 +437,11 @@ namespace SRLogbook
 
         private static string Request(string method, string url, string token, string body, string accept = "application/vnd.github+json")
         {
-            if (RequestForTests != null) return RequestForTests(method, url, token, body, accept);
+            if (Program.LocalOnly) throw new InvalidOperationException("Network disabled in local mode.");
+#if SRPREC_OFFLINE_TEST
+            if (RequestForTests == null) throw new InvalidOperationException("Offline test transport is unconfigured.");
+            return RequestForTests(method, url, token, body, accept);
+#else
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
             req.UserAgent = "SRLogbook";
@@ -435,6 +473,7 @@ namespace SRLogbook
                 }
                 throw new GitHubApiException(ex.Response == null ? 0 : (int)((HttpWebResponse)ex.Response).StatusCode, detail.Length == 0 ? ex.Message : detail);
             }
+#endif
         }
 
         private static Dictionary<string, object> Parse(string json)

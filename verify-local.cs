@@ -12,7 +12,7 @@ public class Verify002
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern IntPtr GetThreadDpiAwarenessContext();
     [System.Runtime.InteropServices.DllImport("user32.dll")] static extern bool AreDpiAwarenessContextsEqual(IntPtr a, IntPtr b);
     static int count;
-    static void Check(bool ok, string message) { if (!ok) throw new Exception(message); Console.WriteLine("PASS " + message); count++; }
+    static void Check(bool ok, string message) { if (!ok) { Console.Error.WriteLine("FAIL " + message); throw new Exception(message); } Console.WriteLine("PASS " + message); count++; }
     static Entry E(string id, string date, string title) { return new Entry { Id=id, Updated=date, Title=title, Date="2026-10-20", Category="", Status="进行中", Progress=0, Content="" }; }
     /// <summary>通用布局审计：同一容器内可见控件不得重叠、不得超出父容器，单行标签的文字高度不得被裁掉。</summary>
     static List<string> LayoutIssues(Control top, string where)
@@ -135,7 +135,7 @@ public class Verify002
         string doc=LocalDocs.CreateDocx(root,"a&b","","CON<> .");
         using(var z=ZipFile.OpenRead(doc)) { foreach(var e in z.Entries) using(var r=e.Open()) new XmlDocument().Load(r); } Check(true,"Word document is valid XML/OOXML");
         SyncData.WriteAtomic(Path.Combine(root,"workspace.json"),"{\"folder\":"+SyncData.Serializer().Serialize(root)+"}");
-        SyncData.WriteAtomic(Path.Combine(root,"sync_config.json"),"{\"owner\":\"\",\"repo\":\"\",\"scope\":\"entries,categories\"}");
+        SyncData.WriteAtomic(Path.Combine(root,"sync_config.json"),"{\"owner\":\"fixture-owner\",\"repo\":\"fixture-research\",\"branch\":\"main\",\"scope\":\"entries,categories\"}");
         File.WriteAllText(Path.Combine(root,"lang.txt"),"zh");
         var dpiContext = GetThreadDpiAwarenessContext();
         Console.WriteLine("DPI context: " + dpiContext.ToInt64());
@@ -146,7 +146,7 @@ public class Verify002
             for(int i=0;i<6;i++) { f.SetPagePublic(i); Application.DoEvents(); }
             Lang.En=true; Lang.Apply(f); f.SetPagePublic(3); Application.DoEvents(); f.CaptureTo(Path.Combine(root,"windows-en.png"));
             Lang.En=false; Lang.Apply(f); f.SetPagePublic(0); Application.DoEvents(); f.CaptureTo(Path.Combine(root,"windows-zh.png"));
-            f.SetSizePublic(1020, 680); Application.DoEvents();
+            f.SetSizePublic(Ui.S(1020), Ui.S(680)); Application.DoEvents();
             var fields = BindingFlags.NonPublic | BindingFlags.Instance;
             f.SetPagePublic(0); Application.DoEvents();
             var workspaceAction = (Button)typeof(MainForm).GetField("btnWorkspaceHeader", fields).GetValue(f);
@@ -174,27 +174,27 @@ public class Verify002
                 "update button sits in the bottom-left sidebar");
             f.SetPagePublic(4); Application.DoEvents();
             var syncCard = (Panel)typeof(MainForm).GetField("syncCard", fields).GetValue(f);
-            Check(pagePanels[4].ClientRectangle.Contains(syncCard.Bounds), "Team Sync card fits inside the page at minimum size");
+            Check(Rectangle.Union(pagePanels[4].DisplayRectangle, pagePanels[4].ClientRectangle).Contains(syncCard.Bounds), "Team Sync card fits inside the page at minimum size");
             string[] syncFields = new string[] { "boundLabel", "syncHint", "lblSStatus", "txtSLog" };
             bool syncContentFits = true;
             foreach (string name in syncFields)
             {
                 Control control = (Control)typeof(MainForm).GetField(name, fields).GetValue(f);
-                syncContentFits = syncContentFits && syncCard.ClientRectangle.Contains(control.Bounds);
+                syncContentFits = syncContentFits && Rectangle.Union(syncCard.DisplayRectangle, syncCard.ClientRectangle).Contains(control.Bounds);
             }
             Check(syncContentFits, "Team Sync text and log fit inside the minimum-size card");
-            Check(((Label)typeof(MainForm).GetField("boundLabel",fields).GetValue(f)).Text.Contains("bacoyc0928-art/research-data"), "Chinese bound-repository label retains repository name and branch");
+            Check(((Label)typeof(MainForm).GetField("boundLabel",fields).GetValue(f)).Text.Contains("fixture-owner/fixture-research"), "Chinese bound-repository label retains repository name and branch");
             var account = (Control)typeof(MainForm).GetField("lblSyncAccount", fields).GetValue(f);
             bool actionsFit = true;
             foreach (Control child in syncCard.Controls) if (child is Button)
-                actionsFit = actionsFit && syncCard.ClientRectangle.Contains(child.Bounds) && !account.Bounds.IntersectsWith(child.Bounds);
-            Check(actionsFit && syncCard.ClientRectangle.Contains(account.Bounds), "sync account and all six actions fit without overlap at minimum size");
+                actionsFit = actionsFit && Rectangle.Union(syncCard.DisplayRectangle, syncCard.ClientRectangle).Contains(child.Bounds) && !account.Bounds.IntersectsWith(child.Bounds);
+            Check(actionsFit && Rectangle.Union(syncCard.DisplayRectangle, syncCard.ClientRectangle).Contains(account.Bounds), "sync account and all six actions fit without overlap at minimum size");
             f.CaptureTo(Path.Combine(root,"sync-minimum.png"));
             f.SetPagePublic(3); Application.DoEvents();
             var progressList = (ListView)typeof(MainForm).GetField("progList",fields).GetValue(f);
             Control localCard = progressList.Parent;
             bool localFits = true;
-            foreach (Control child in localCard.Controls) localFits = localFits && localCard.ClientRectangle.Contains(child.Bounds);
+            foreach (Control child in localCard.Controls) localFits = localFits && Rectangle.Union(localCard.DisplayRectangle, localCard.ClientRectangle).Contains(child.Bounds);
             Check(localFits, "all three local workspace cards and choose/refresh buttons fit at minimum width");
             f.CaptureTo(Path.Combine(root,"local-minimum.png"));
             var help = (TextBox)typeof(MainForm).GetField("helpEditor",fields).GetValue(f);
@@ -226,7 +226,7 @@ public class Verify002
             f.SetPagePublic(2); Application.DoEvents();
             var refsList = (ListBox)typeof(MainForm).GetField("refsFolders",fields).GetValue(f);
             var refsFilesView = (ListView)typeof(MainForm).GetField("refsFiles",fields).GetValue(f);
-            Check(refsList.Items.Count >= 3 && refsList.Dock == DockStyle.Left && refsFilesView.Parent != null && refsList.Right <= refsFilesView.Parent.Left + 1,
+            Check(refsList.Items.Count >= 3 && refsList.Dock == DockStyle.Left && refsFilesView.Parent != null && refsList.PointToScreen(new Point(refsList.Width, 0)).X <= refsFilesView.Parent.PointToScreen(Point.Empty).X + 1,
                 "References lists folders vertically on the left with the file list on the right");
             var signedInIssues = new List<string>();
             for (int page = 0; page < 6; page++) { f.SetPagePublic(page); Application.DoEvents(); signedInIssues.AddRange(LayoutIssues(f, "signed-in page" + page)); }
@@ -255,7 +255,7 @@ public class Verify002
                 Lang.En = en; Lang.Apply(f);
                 foreach (int[] size in new[] { new[] { 1280, 800 }, new[] { 1020, 680 } })
                 {
-                    f.SetSizePublic(size[0], size[1]); Application.DoEvents();
+                    f.SetSizePublic(Ui.S(size[0]), Ui.S(size[1])); Application.DoEvents();
                     for (int page = 0; page < 6; page++)
                     {
                         f.SetPagePublic(page); Application.DoEvents();

@@ -21,7 +21,7 @@ namespace SRLogbook
 
         public static PostItem ParseId(string id)
         {
-            if (string.IsNullOrEmpty(id) || id.Length < 20) return null;
+            if (string.IsNullOrEmpty(id) || id.Length < 20 || id.IndexOfAny(Path.GetInvalidFileNameChars()) >= 0) return null;
             string ts = id.Substring(0, 14);
             for (int i = 0; i < ts.Length; i++) if (!char.IsDigit(ts[i])) return null;
             if (id.Length < 16 || id[14] != '-') return null;
@@ -31,11 +31,15 @@ namespace SRLogbook
             PostItem p = new PostItem();
             p.Id = id;
             p.Author = rest.Substring(0, dash);
-            p.Time = ts.Substring(0, 4) + "-" + ts.Substring(4, 2) + "-" + ts.Substring(6, 2) + " " + ts.Substring(8, 2) + ":" + ts.Substring(10, 2);
+            DateTime stamp;
+            if (!DateTime.TryParseExact(ts, "yyyyMMddHHmmss", System.Globalization.CultureInfo.InvariantCulture,
+                System.Globalization.DateTimeStyles.AssumeUniversal | System.Globalization.DateTimeStyles.AdjustToUniversal, out stamp)) return null;
+            p.Time = stamp.ToLocalTime().ToString("yyyy-MM-dd HH:mm");
             return p;
         }
 
-        public static List<PostItem> List(string owner, string repo, string branch, string token)
+        // Badge polling needs IDs, not every post body on each 90-second tick.
+        public static List<PostItem> ListHeaders(string owner, string repo, string branch, string token)
         {
             List<PostItem> list = new List<PostItem>();
             Dictionary<string, string> files = GitHubSync.ListFileShas(owner, repo, Dir, branch, token);
@@ -44,12 +48,28 @@ namespace SRLogbook
                 if (!kv.Key.EndsWith(".txt", StringComparison.OrdinalIgnoreCase)) continue;
                 PostItem p = ParseId(kv.Key.Substring(0, kv.Key.Length - 4));
                 if (p == null) continue;
-                string sha = null;
-                p.Body = GitHubSync.GetFile(owner, repo, Dir + "/" + kv.Key, branch, token, out sha) ?? "";
                 list.Add(p);
             }
             list.Sort(delegate(PostItem a, PostItem b) { return string.CompareOrdinal(b.Id, a.Id); });
             return list;
+        }
+
+        public static List<PostItem> List(string owner, string repo, string branch, string token)
+        {
+            return ListSelected(owner, repo, branch, token, null, false);
+        }
+
+        public static List<PostItem> ListSelected(string owner, string repo, string branch, string token, ICollection<string> seen, bool history)
+        {
+            var result = new List<PostItem>();
+            foreach (var post in ListHeaders(owner, repo, branch, token))
+            {
+                if (seen != null && seen.Contains(post.Id) != history) continue;
+                string sha;
+                post.Body = GitHubSync.GetFile(owner, repo, Dir + "/" + post.Id + ".txt", branch, token, out sha);
+                if (post.Body != null) result.Add(post); // Deleted after listing; do not create a phantom empty post.
+            }
+            return result;
         }
 
         public static string Publish(string owner, string repo, string branch, string token, string login, string body)
@@ -63,13 +83,16 @@ namespace SRLogbook
         {
             string sha = null;
             string json = GitHubSync.GetFile(owner, repo, ReadPath(login), branch, token, out sha);
-            if (string.IsNullOrEmpty(json)) return new List<string>();
-            try
-            {
-                List<string> parsed = SyncData.Serializer().Deserialize<List<string>>(json);
-                return parsed == null ? new List<string>() : parsed;
-            }
-            catch { return new List<string>(); }
+            return ParseReadIds(json);
+        }
+
+        private static List<string> ParseReadIds(string json)
+        {
+            if (json == null) return new List<string>();
+            if (!json.TrimStart().StartsWith("[", StringComparison.Ordinal)) throw new InvalidDataException("Invalid read history.");
+            var ids = SyncData.Serializer().Deserialize<List<string>>(json);
+            if (ids == null) throw new InvalidDataException("Invalid read history.");
+            return ids;
         }
 
         public static void MarkRead(string owner, string repo, string branch, string token, string login, string id)
@@ -78,13 +101,9 @@ namespace SRLogbook
             {
                 string sha = null;
                 string json = GitHubSync.GetFile(owner, repo, ReadPath(login), branch, token, out sha);
-                List<string> ids = new List<string>();
-                if (!string.IsNullOrEmpty(json))
-                {
-                    try { List<string> p = SyncData.Serializer().Deserialize<List<string>>(json); if (p != null) ids = p; }
-                    catch { }
-                }
-                if (!ids.Contains(id)) ids.Add(id);
+                List<string> ids = ParseReadIds(json);
+                if (ids.Exists(x => string.Equals(x, id, StringComparison.OrdinalIgnoreCase))) return;
+                ids.Add(id);
                 if (ids.Count > 2000) ids.RemoveRange(0, ids.Count - 2000);
                 string body = SyncData.Serializer().Serialize(ids);
                 try { GitHubSync.PutFile(owner, repo, ReadPath(login), branch, token, body, sha); return; }
@@ -94,6 +113,9 @@ namespace SRLogbook
 
         public static void Delete(string owner, string repo, string branch, string token, string id)
         {
+            var post = ParseId(id);
+            if (post == null || !string.Equals(post.Author, GitHubSync.GetUserLogin(token), StringComparison.OrdinalIgnoreCase))
+                throw new InvalidOperationException("Only the author can delete a post.");
             string path = Dir + "/" + id + ".txt";
             Dictionary<string, string> map = GitHubSync.ListFileShas(owner, repo, Dir, branch, token);
             string sha;

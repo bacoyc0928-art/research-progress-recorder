@@ -8,7 +8,7 @@ import urllib.parse
 import file_channels as f
 
 class Fake:
-    repo='owner/research-data'; branch='main'
+    repo='owner/fixture-team'; branch='main'
     def __init__(self): self.files={}; self.calls=[]; self.conflict=False; self.force_raw=set()
     def endpoint(self,path): return '/repos/'+self.repo+'/contents/'+urllib.parse.quote(path,safe='/')
     def login(self): return 'me'
@@ -144,12 +144,26 @@ class FileChannelTests(unittest.TestCase):
         folder=self.root/'Reference'; self.files.upload_references([file],folder)
         self.assertEqual((folder/'source.pdf').read_bytes(),b'pdf')
         self.assertFalse((folder/'references').exists())
-    def test_remove_direct_and_legacy_reference_copies(self):
+    def test_unpublish_keeps_direct_and_legacy_reference_copies(self):
         folder=self.root/'Reference'; (folder/'references').mkdir(parents=True)
         for name,local in (('direct.pdf',folder/'direct.pdf'),('legacy.pdf',folder/'references/legacy.pdf')):
             local.write_bytes(b'pdf'); self.api.files['team/me/references/'+name]=b'pdf'
             self.assertEqual(self.files.remove_references([name],folder),1)
-            self.assertFalse(local.exists()); self.assertNotIn('team/me/references/'+name,self.api.files)
+            self.assertEqual(local.read_bytes(),b"pdf"); self.assertNotIn('team/me/references/'+name,self.api.files)
+    def test_picker_skips_hidden_temporary_and_oversized_without_losing_valid_files(self):
+        folder=self.root/'records'; (folder/'.hidden').mkdir(parents=True)
+        for name in ('.hidden/secret','.DS_Store','~$draft.docx','old.pdf.bak-123','draft.tmp-88','my note.txt'):
+            (folder/name).write_text('example')
+        with (folder/'huge').open('wb') as file: file.truncate(f.MAX_FILE+1)
+        self.assertEqual(list(f.candidate_files(folder)),[folder/'my note.txt'])
+        with self.assertRaises(ValueError): f.progress_uploads(folder,[folder/'huge'])
+    def test_external_reference_never_overwrites_earlier_local_copy(self):
+        folder=self.root/'Reference'; folder.mkdir()
+        target=folder/'note.txt'; target.write_text('local only')
+        source=self.root/'note.txt'; source.write_text('from outside')
+        with self.assertRaisesRegex(ValueError,'already contains'):
+            self.files.upload_references([source],folder)
+        self.assertEqual(target.read_text(),'local only'); self.assertFalse(self.api.calls)
     def test_selected_progress_maps_nested_and_external_paths(self):
         folder=self.root/'Mat_Local'; (folder/'nested').mkdir(parents=True)
         nested=folder/'nested/note.txt'; nested.write_bytes(b'note')
