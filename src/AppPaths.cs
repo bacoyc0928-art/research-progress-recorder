@@ -55,32 +55,18 @@ namespace SRLogbook
             {
                 string dir = PublicTemp(appDir);
                 if (!Directory.Exists(dir)) return;
-                foreach (string f in Directory.GetFiles(dir)) { try { File.Delete(f); } catch { } }
-                foreach (string d in Directory.GetDirectories(dir)) { try { Directory.Delete(d, true); } catch { } }
+                FileTransfers.NoLinks(dir);
+                foreach (string f in Directory.GetFiles(dir)) { try { FileTransfers.NoLinks(f); File.Delete(f); } catch { } }
+                foreach (string d in Directory.GetDirectories(dir)) { try { FileTransfers.NoLinks(d); Directory.Delete(d, true); } catch { } }
             }
             catch { }
         }
 
-        /// <summary>
-        /// 0.2.2 起“个人参考资料”统一放在 PersonalWorkspaceSRRec\Reference，他人内容放 Public_Temp。
-        /// 这里清掉旧设计留在 References 根下的人员目录、遗留清单和误建的 references 子目录，只保留 Default 与 PublicLib。
-        /// </summary>
+        /// <summary>Initialize managed folders. A user folder is not disposable just because
+        /// it is beside Default or PublicLib. Legacy migration runs once in CleanUpgrade.</summary>
         public static void MigrateLegacyReferences(string appDir)
         {
-            try
-            {
-                string refs = Path.Combine(Root(appDir), "References");
-                if (!Directory.Exists(refs)) return;
-                foreach (string dir in Directory.GetDirectories(refs))
-                {
-                    string name = Path.GetFileName(dir);
-                    if (string.Equals(name, "Default", StringComparison.OrdinalIgnoreCase) || string.Equals(name, "PublicLib", StringComparison.OrdinalIgnoreCase)) continue;
-                    try { Directory.Delete(dir, true); } catch { }
-                }
-                foreach (string file in Directory.GetFiles(refs, "*.json")) { try { File.Delete(file); } catch { } }
-                try { File.Delete(Path.Combine(Root(appDir), "personal.json")); } catch { }
-            }
-            catch { }
+            Ensure(appDir);
         }
 
         public static string DefaultReferences(string appDir)
@@ -106,7 +92,7 @@ namespace SRLogbook
         {
             Ensure(appDir);
             string safe = Sanitize(login);
-            if (safe != login || safe.Equals("Default", StringComparison.OrdinalIgnoreCase)) safe = "@" + safe;
+            if (safe != login || safe.Equals("Default", StringComparison.OrdinalIgnoreCase) || safe.Equals("PublicLib", StringComparison.OrdinalIgnoreCase)) safe = "@" + safe;
             string dir = Path.Combine(Root(appDir), "References", safe);
             Directory.CreateDirectory(dir);
             return dir;
