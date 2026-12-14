@@ -1,4 +1,4 @@
-SRPRecorder2027 0.2.16
+SRPRecorder2027 0.2.17
 
 请完整解压 Windows ZIP 后运行 SRPRecorder2027.exe。升级前请备份原有数据。
 Extract the entire Windows ZIP before running SRPRecorder2027.exe. Back up existing data before upgrading.

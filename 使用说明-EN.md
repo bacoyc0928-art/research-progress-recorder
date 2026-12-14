@@ -1,4 +1,4 @@
-# SRPRecorder2027 0.2.16 · User guide
+# SRPRecorder2027 0.2.17 · User guide
 
 ## Install
 - **Windows 10 / 11**: Extract the entire Windows ZIP to a writable folder, then run `SRPRecorder2027.exe`. Requires .NET Framework 4.8.

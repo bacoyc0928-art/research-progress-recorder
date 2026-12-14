@@ -629,7 +629,104 @@ class DialogBottomBarTkTests(unittest.TestCase):
         self.assertGreater(bar.winfo_y(),body.winfo_y())
         self.assert_button_visible(win,button)
 
+class SavedPinSessionTests(unittest.TestCase):
+    def setUp(self):
+        self.client=c=m.Client.__new__(m.Client)
+        c.en=True; c.busy=False; c.team_repo='fixture-owner/fixture-team'
+        c.saved={'login':'fixture-user'}; c.use_token_mode=False
+        c.session_login=c.session_token=c.login=''
+        c.config={'pin_fails':2}; c.configfile=None
+        self.pin='123456'; self.messages=[]; self.signed=[]
+        c.login_pin=SimpleNamespace(get=lambda:self.pin,set=lambda value:setattr(self,'pin',value))
+        c.status=SimpleNamespace(set=self.messages.append)
+        c.login_hint=SimpleNamespace(configure=lambda **kwargs:self.messages.append(kwargs['text']))
+        c.update_login_ui=lambda:None
+        c._after_login=lambda:self.signed.append(c.session_login)
+        self.pending=[]
+        c.run=lambda work,done:self.pending.append((work,done))
+        self.blob={'login':'fixture-user','token':'fixture-only'}
+        self.unlock=self.enterContext(patch.object(m,'remembered_unlock',return_value=self.blob))
+        self.enterContext(patch.object(m,'atomic'))
+        self.enterContext(patch.object(m,'Keychain',side_effect=AssertionError('no real keychain')))
+        self.request=self.enterContext(patch.object(m.GitHub,'request'))
+    def finish(self):
+        self.client.unlock_saved()
+        self.assertEqual(self.pin,'')
+        self.assertEqual(len(self.pending),1)
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+        work,done=self.pending.pop()
+        response=work()
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+        done(response)
+        self.request.assert_called_once_with('GET','/user')
+        self.assertEqual(self.client.config['pin_fails'],0)
+        self.assertNotIn('fixture-only',' '.join(self.messages))
+    def test_expired_or_revoked_token_cannot_sign_in_with_correct_pin(self):
+        self.request.side_effect=urllib.error.HTTPError('https://api.github.com/user',401,'fixture-only',{},None)
+        self.finish()
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+        self.assertTrue(self.client.use_token_mode)
+        self.assertIsNone(self.client.saved)
+        self.assertIn('new token',self.messages[-1])
+        self.client.unlock_saved()
+        self.assertFalse(self.pending)
+    def test_temporary_server_error_does_not_sign_in_or_forget_pin(self):
+        self.request.side_effect=urllib.error.HTTPError('https://api.github.com/user',503,'fixture-only',{},None)
+        self.finish()
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+        self.assertFalse(self.client.use_token_mode)
+        self.assertTrue(self.client.saved)
+    def test_offline_never_bypasses_verification(self):
+        self.request.side_effect=TimeoutError('fixture-only')
+        self.finish()
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+        self.assertTrue(self.client.saved)
+    def test_account_mismatch_does_not_sign_in(self):
+        self.request.return_value={'login':'different-user'}
+        self.finish()
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+    def test_incomplete_identity_does_not_sign_in(self):
+        self.request.return_value={}
+        self.finish()
+        self.assertFalse(self.client.session_token or self.client.session_login or self.signed)
+    def test_verified_identity_unlocks_after_online_check_only(self):
+        self.request.return_value={'login':'FIXTURE-USER'}
+        self.finish()
+        self.assertEqual(self.signed,['FIXTURE-USER'])
+        self.assertEqual(self.client.session_token,self.blob['token'])
+        self.assertEqual(self.client.login,self.client.session_login)
+    def test_wrong_pin_does_not_contact_server(self):
+        self.unlock.return_value=None
+        self.client.unlock_saved()
+        self.assertEqual(self.client.config['pin_fails'],3)
+        self.assertFalse(self.pending or self.signed)
+        self.request.assert_not_called()
+
 class SignedOutStateTkTests(unittest.TestCase):
+    def test_rejected_pin_session_opens_token_entry_without_team_access(self):
+        try:
+            import tkinter
+            root=tkinter.Tk(); root.withdraw()
+        except Exception as error:
+            self.skipTest('Tk unavailable: '+str(error))
+        try:
+            denied=urllib.error.HTTPError('https://api.github.com/user',401,'bad credentials',{},None)
+            with tempfile.TemporaryDirectory() as home, patch.object(m,'Keychain',side_effect=AssertionError('no real keychain')), patch.object(m.GitHub,'request',side_effect=denied) as request:
+                c=m.Client(root,home,smoke=True)
+                c.run=lambda work,done:done(work())
+                c.team_repo='fixture-owner/fixture-team'
+                c.saved={'login':'fixture-user'}; c.update_login_ui()
+                c.login_pin.set('123456')
+                with patch.object(m,'remembered_unlock',return_value={'login':'fixture-user','token':'fixture-only'}):
+                    c.unlock_btn.invoke()
+                request.assert_called_once_with('GET','/user')
+                self.assertFalse(c.session_token or c.session_login)
+                self.assertEqual(c.pin_frame.winfo_manager(),'')
+                self.assertEqual(c.token_frame.winfo_manager(),'pack')
+                self.assertTrue(all(str(b.cget('state'))=='disabled' for b in c.sync_actions+c.login_actions))
+        finally:
+            root.destroy()
+
     def test_signed_out_disables_posts_help_and_sync_then_sign_in_restores(self):
         try:
             import tkinter

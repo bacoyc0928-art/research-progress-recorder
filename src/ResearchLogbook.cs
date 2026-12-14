@@ -1,4 +1,4 @@
-﻿using System;
+using System;
 using System.Collections.Generic;
 using System.Diagnostics;
 using System.Drawing;
@@ -1015,7 +1015,7 @@ namespace SRLogbook
         private void SaveLoginWithPin(string login, string token)
         {
             string pin = PinDialog.Ask(this, "设置 6 位 PIN / Set a 6-digit PIN",
-                "下次启动时用这个 PIN 解锁。PIN 只是本机便捷锁，令牌由系统凭据库保护；忘记 PIN 只能重新输入令牌。 / Used to unlock next time. The PIN is a local convenience lock; the token is protected by the system credential store. If you forget the PIN, sign in with your token again.",
+                "PIN 只解锁本机保存的令牌，每次登录仍须在线验证。令牌失效后需更换。 / A PIN unlocks the saved token. Each sign-in still requires online verification. Replace expired tokens.",
                 true);
             if (pin == null) { rememberCheck.Checked = false; return; }
             if (!RememberedLogin.Save(login, token, pin))
@@ -1035,7 +1035,8 @@ namespace SRLogbook
 
         private async void UnlockSaved()
         {
-            if (Program.LocalOnly || !savedLoginExists || string.IsNullOrEmpty(savedLoginName) || unlockButton == null || !unlockButton.Enabled) return;
+            if (Program.LocalOnly || authBusy || !string.IsNullOrEmpty(sessionToken) || !savedLoginExists ||
+                useTokenMode || string.IsNullOrEmpty(savedLoginName) || unlockButton == null || !unlockButton.Enabled) return;
             string pin = (loginPinBox.Text ?? "").Trim();
             if (!RememberedLogin.ValidPin(pin))
             {
@@ -1069,17 +1070,42 @@ namespace SRLogbook
                     }
                     return;
                 }
+                // A PIN only unlocks local storage. Always verify the token before publishing a session.
                 RememberedLogin.ResetFailures(appDir);
+                loginHintLabel.Text = "正在验证 GitHub 令牌… / Checking GitHub token…";
+                string verified = await Task.Run(() => GitHubSync.VerifyRememberedLogin(saved));
                 if (!(await EnsureTeamDestination(saved.Token))) { UpdateLoginUi(); return; }
                 sessionToken = saved.Token;
-                sessionLogin = saved.Login;
+                sessionLogin = verified;
                 useTokenMode = false;
                 authBusy = false;
                 CompletedSignIn();
             }
-            catch (Exception ex)
+            catch (GitHubApiException ex)
             {
-                Msg.Show("解锁失败 / Unlock failed: " + ex.Message, "登录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                sessionToken = null;
+                sessionLogin = null;
+                if (ex.StatusCode == 401)
+                {
+                    // Don't delete user credentials automatically. Hide this PIN option until app restart or replacement.
+                    savedLoginExists = false;
+                    savedLoginName = null;
+                    useTokenMode = true;
+                    UpdateLoginUi();
+                    Msg.Show("保存的 GitHub 令牌已失效。请用新的令牌登录。 / Your saved GitHub token is no longer valid. Sign in with a new token.", "登录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+                else
+                {
+                    UpdateLoginUi();
+                    Msg.Show("GitHub 暂未确认登录。请稍后重试。 / GitHub could not confirm sign-in. Try again later.", "登录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
+                }
+            }
+            catch (Exception)
+            {
+                sessionToken = null;
+                sessionLogin = null;
+                UpdateLoginUi();
+                Msg.Show("无法验证保存的登录。请重试，或改用 GitHub 令牌登录。 / Could not verify saved sign-in. Retry or sign in with a GitHub token.", "登录", MessageBoxButtons.OK, MessageBoxIcon.Warning);
             }
             finally { authBusy = false; UpdateActionGates(); Lang.Apply(this); }
         }
