@@ -128,11 +128,21 @@ namespace SRLogbook
             return Encoding.UTF8.GetString(Convert.FromBase64String(b64));
         }
 
+        internal static string VerifyRememberedLogin(RememberedLogin.Saved saved)
+        {
+            if (saved == null || string.IsNullOrWhiteSpace(saved.Token) || string.IsNullOrWhiteSpace(saved.Login))
+                throw new InvalidDataException("The saved GitHub sign-in is incomplete.");
+            string verified = GetUserLogin(saved.Token);
+            if (!string.Equals(verified, saved.Login, StringComparison.OrdinalIgnoreCase))
+                throw new InvalidDataException("The saved token belongs to a different GitHub account.");
+            return verified;
+        }
+
         public static string GetUserLogin(string token)
         {
             string json = Request("GET", API + "/user", token, null);
             Dictionary<string, object> d = Parse(json);
-            string login = d.ContainsKey("login") ? Convert.ToString(d["login"]) : "";
+            string login = d.ContainsKey("login") ? d["login"] as string : null;
             if (string.IsNullOrWhiteSpace(login)) throw new InvalidDataException("GitHub did not return a login name.");
             return login;
         }
@@ -445,6 +455,12 @@ namespace SRLogbook
             HttpWebRequest req = (HttpWebRequest)WebRequest.Create(url);
             req.Method = method;
             req.UserAgent = "SRLogbook";
+            if (url == API + "/user")
+            {
+                // An earlier successful response must never authorize a later PIN unlock.
+                req.CachePolicy = new System.Net.Cache.RequestCachePolicy(System.Net.Cache.RequestCacheLevel.NoCacheNoStore);
+                req.AllowAutoRedirect = false;
+            }
             req.Accept = accept;
             if (!string.IsNullOrEmpty(token)) req.Headers.Add("Authorization", "token " + token);
             req.Headers.Add("X-GitHub-Api-Version", "2022-11-28");
@@ -460,8 +476,12 @@ namespace SRLogbook
             try
             {
                 using (HttpWebResponse resp = (HttpWebResponse)req.GetResponse())
-                using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
-                    return sr.ReadToEnd();
+                {
+                    if (url == API + "/user" && resp.StatusCode != HttpStatusCode.OK)
+                        throw new GitHubApiException((int)resp.StatusCode, "Unexpected identity response.");
+                    using (StreamReader sr = new StreamReader(resp.GetResponseStream(), Encoding.UTF8))
+                        return sr.ReadToEnd();
+                }
             }
             catch (WebException ex)
             {

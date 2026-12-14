@@ -1,4 +1,4 @@
-"""SRPRecorder2027 0.2.16. Python stdlib; packaged as a macOS .app in CI."""
+"""SRPRecorder2027 0.2.17. Python stdlib; packaged as a macOS .app in CI."""
 from __future__ import annotations
 import base64
 import copy
@@ -27,7 +27,7 @@ import zipfile
 from xml.sax.saxutils import escape
 from file_channels import FileChannels, no_links, child, member_folder, candidate_files, upload_files, PUBLIC_DIR as PUBLIC_REMOTE_DIR, PublicNameTaken
 
-VERSION = '0.2.16'
+VERSION = '0.2.17'
 # Stable one-time data-cleanup marker introduced in 0.2.0. Do not bump this
 # when publishing an ordinary app release; doing so would erase existing data.
 DATA_VERSION = '0.2.0'
@@ -1060,8 +1060,18 @@ class Client:
             self.update_login_ui(); self._after_login()
             self.status.set(self.tr('已登录 ','Signed in as ')+login)
         self.run(work,done)
+    @staticmethod
+    def verified_saved_identity(blob, target):
+        token=blob.get('token','')
+        expected=blob.get('login','')
+        if not isinstance(expected,str) or not expected.strip() or not isinstance(token,str) or not token.strip():
+            raise ValueError('The saved GitHub sign-in is incomplete')
+        verified=GitHub({'repo':target,'branch':'main'},token).login()
+        if not isinstance(verified,str) or expected.casefold()!=verified.casefold():
+            raise ValueError('The saved token belongs to a different GitHub account')
+        return verified,token
     def unlock_saved(self):
-        if not self.saved or self.busy: return
+        if not self.saved or self.busy or self.session_token: return
         if not self.team_repo and not self.configure_repository(): return
         pin=self.login_pin.get().strip()
         if not valid_pin(pin):
@@ -1079,10 +1089,32 @@ class Client:
                 self.login_hint.configure(text=self.tr('PIN 错误，还可尝试 ','Wrong PIN, tries left: ')+str(5-fails)+self.tr(' 次',''))
             return
         self.config['pin_fails']=0; atomic(self.configfile,self.config)
-        self.session_login=blob.get('login',''); self.session_token=blob.get('token',''); self.login=self.session_login
-        self.use_token_mode=False; self.update_login_ui()
-        self._after_login()
-        self.status.set(self.tr('已解锁：','Unlocked: ')+self.session_login)
+        # A local PIN is not proof of a valid server session. Verify on every unlock,
+        # including when the team repository was already configured on a previous run.
+        target=self.team_repo
+        def work():
+            try:
+                return self.verified_saved_identity(blob,target),None
+            except urllib.error.HTTPError as error:
+                return None,'invalid' if error.code==401 else 'unverified'
+            except Exception:
+                return None,'unverified'
+        def done(result):
+            identity,error=result
+            if error:
+                self.session_login=''; self.session_token=''; self.login=''
+                if error=='invalid':
+                    self.saved=None; self.use_token_mode=True
+                    message=self.tr('保存的 GitHub 令牌已失效。请用新的令牌登录。','Your saved GitHub token is no longer valid. Sign in with a new token.')
+                else:
+                    message=self.tr('无法验证保存的登录。请重试，或使用令牌登录。','Could not verify saved sign-in. Retry or sign in with a token.')
+                self.update_login_ui(); self.status.set(message)
+                return
+            self.session_login,self.session_token=identity; self.login=self.session_login
+            self.use_token_mode=False; self.update_login_ui()
+            self._after_login()
+            self.status.set(self.tr('已登录：','Signed in as ')+self.session_login)
+        self.run(work,done)
     def _after_login(self):
         self._posts_pending=True
         self.post_status.configure(text=self.tr('打开本页即可刷新未读帖子。','Open this page to refresh unread posts.'))

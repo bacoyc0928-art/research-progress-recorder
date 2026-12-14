@@ -298,7 +298,7 @@ namespace SRLogbook
 
 
         private const string HelpBoth =
-            "SRPRecorder2027 0.2.16 · 使用说明 / User Guide\r\n\r\n" +
+            "SRPRecorder2027 0.2.17 · 使用说明 / User Guide\r\n\r\n" +
             "在「个人进展」编辑记录，在「参考资料」浏览文件。新建、打开和手动上传使用同一个个人工作文件夹。\r\n" +
             "共享前先核对操作对象及所选文件。撤下共享不会删除个人工作文件夹里的原件。\r\n" +
             "Windows 可用 --local-only 在独立安装目录试用，不读取已保存的登录信息。升级前请关闭旧版并备份数据。\r\n\r\n" +

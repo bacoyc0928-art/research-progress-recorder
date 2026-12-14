@@ -1,15 +1,8 @@
-# SRPRecorder2027 0.2.16
+# SRPRecorder2027 0.2.17
 
-## 这次更新
-- Windows 和 Apple 芯片 Mac：优化窗口缩放、工具区和中英文布局。窄窗口优先滚动或换行，不把操作按钮挤到一起。
-- 个人工作文件夹统一用于新建、打开和选择待上传文件；撤下共享时保留本机原件。
-- 团队功能须明确选择团队仓库；发布包不提供默认团队配置，不包含用户资料或登录信息。
-- Windows 支持 `--local-only`，可在独立目录试用，不加载已保存的登录信息。
-
-## 下载
-- Windows 10 / 11：ZIP，完整解压后运行 `SRPRecorder2027.exe`。
-- Apple 芯片 Mac（macOS 15+）：arm64 DMG。未做 Apple 公证；本版不提供 Intel DMG。
-- 请核对 `SHA256SUMS.txt`，升级前备份数据。
+- Windows 和 Apple 芯片 Mac：PIN 只解锁本机保存的令牌。只有 GitHub 验证令牌有效且账号匹配后，才进入已登录状态。
+- 令牌失效时提示改用有效令牌；网络或服务临时不可用时不建立会话，也不清除原来的 PIN 设置。
+- 安装包不包含用户数据或登录信息。Windows 请完整解压 ZIP；Mac 版支持 Apple 芯片（macOS 15+），未做 Apple 公证。请核对随附的 SHA-256。
 
 ## English
-This release refines the resizable bilingual interface, aligns local file operations with the selected workspace, and preserves local files when removing a shared copy. Team sync requires an explicit repository. Public packages contain no user records or sign-in data. Download the Windows ZIP or Apple silicon DMG; verify SHA-256 and back up before upgrading.
+PIN unlock now verifies the saved token and account with GitHub before signing in. An expired or revoked token requires token sign-in. A temporary network error leaves the saved PIN intact without granting a session. The Apple silicon DMG is not notarized.
